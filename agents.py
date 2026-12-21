@@ -337,4 +337,77 @@ def main():
         )
 
         with ThreadPoolExecutor(max_workers=max(1, len(critics))) as ex:
-            futures = {
+            futures = {ex.submit(agents[c]["fn"], critique_sys, f"Request: {PROMPT}\n{preview}"): c for c in critics}
+            for f in as_completed(futures):
+                c_name = futures[f]
+                try:
+                    critiques.append(f"[{c_name}]:\n{f.result()}")
+                except Exception as e:
+                    notify(f"⚠️ الناقد [{c_name}] تعثر ({e}) — تم التجاوز.")
+
+        notify(f"⚔️ انتهت جولة النقد المتبادل ({len(critiques)} تقارير مراجعة).")
+
+    # --- الجولة 3: الحَكَم والدمج النهائي متعدد الملفات ---
+    judge_priority = ("Gemini", "Cloudflare", "SambaNova", "NVIDIA", "Groq", "OpenRouter")
+    judge_order = sorted(
+        all_names,
+        key=lambda n: next((i for i, p in enumerate(judge_priority) if n.startswith(p)), 99),
+    )
+
+    final_slug = ""
+    final_files = {}
+    judge_used = ""
+
+    if len(drafts) == 1 and not critiques:
+        only = next(iter(drafts.items()))
+        judge_used, final_slug, final_files = only[0], only[1]["slug"], only[1]["files"]
+    else:
+        synth_sys = (
+            "You are the Lead Architect & Final Judge. Combine the best files, clean modular structure, and features from all drafts, "
+            "fixing every bug or broken path mentioned in the critiques. Output the COMPLETE multi-file project using ONLY:\n"
+            "=== PROJECT: short-kebab-name ===\n"
+            "=== FILE: path/to/file ===\n"
+            "<complete file content>\n"
+            "=== END FILE ==="
+        )
+        synth_user = f"Project Request: {PROMPT}\n\n"
+        for b_name, d in drafts.items():
+            synth_user += f"=== DRAFT ({b_name}) ===\n{d['raw'][:5500]}\n\n"
+        if critiques:
+            synth_user += "=== CRITIQUES ===\n" + "\n\n".join(critiques)
+
+        for j_name in judge_order:
+            try:
+                raw_final = agents[j_name]["fn"](synth_sys, synth_user)
+                slug, files = parse_multifile_output(raw_final)
+                if files:
+                    final_slug, final_files, judge_used = slug, files, j_name
+                    notify(f"⚖️ الحَكَم [{j_name}] أتمّ الدمج النهائي ({len(files)} ملفات).")
+                    break
+            except Exception as e:
+                notify(f"⚠️ الحَكَم [{j_name}] فشل ({e}) — جاري التحويل للحَكَم البديل...")
+
+        if not final_files:
+            best_name, best_d = max(drafts.items(), key=lambda kv: len(kv[1]["files"]))
+            judge_used, final_slug, final_files = best_name, best_d["slug"], best_d["files"]
+            notify(f"🛡️ تم اعتماد أفضل مشروع ناجح من [{judge_used}] ({len(final_files)} ملفات).")
+
+    # --- حفظ المشروع بالكامل في مجلد مستقل ---
+    write_project_files(final_slug, final_files)
+    file_tree = "\n".join(f"- `{p}`" for p in sorted(final_files.keys()))
+
+    has_index = "index.html" in final_files
+    pages_line = f"\n🌐 رابط GitHub Pages (خلال دقيقة): https://haithem-feb.github.io/haithem-agents/projects/{final_slug}/" if has_index else ""
+    repo_line = f"📁 الملفات في GitHub: https://github.com/haithem-feb/haithem-agents/tree/main/projects/{final_slug}"
+
+    notify(
+        f"🎉 **اكتمل بناء المشروع متعدد الملفات!**\n"
+        f"⚖️ الحَكَم: {judge_used}\n"
+        f"📂 المجلد: `projects/{final_slug}/` ({len(final_files)} ملفات)\n"
+        f"{file_tree}\n\n"
+        f"{repo_line}{pages_line}"
+    )
+
+
+if __name__ == "__main__":
+    main()
