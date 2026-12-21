@@ -65,12 +65,15 @@ jobs:
           git push
 
       - name: Deploy Project to Vercel & Notify Telegram
-        if: ${{ secrets.VERCEL_TOKEN != '' }}
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ github.event.inputs.chat_id }}
         run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "VERCEL_TOKEN is not set; skipping Vercel deploy."
+            exit 0
+          fi
           PROJECT_DIR=$(ls -td projects/*/ 2>/dev/null | head -n 1 | sed 's:/*$::')
           if [ -z "$PROJECT_DIR" ]; then
             echo "No project directory found to deploy."
