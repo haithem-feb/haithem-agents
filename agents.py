@@ -4,10 +4,11 @@ import json
 import time
 import urllib.request
 import urllib.error
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # ================= إعدادات البيئة =================
-PROMPT = os.getenv("APP_PROMPT", "Build a modern interactive task manager app with dark mode and Arabic/English support").strip()
+PROMPT = os.getenv("APP_PROMPT", "Build a modern multi-file task manager web app with dark mode").strip()
 MODE = os.getenv("BUILD_MODE", "council").strip().lower()  # fast | council
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
@@ -34,7 +35,7 @@ def notify(text: str):
     if not TELEGRAM_TOKEN or not CHAT_ID:
         return
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    payload = json.dumps({"chat_id": CHAT_ID, "text": text, "disable_web_page_preview": True}).encode("utf-8")
+    payload = json.dumps({"chat_id": CHAT_ID, "text": text[:3900], "disable_web_page_preview": True}).encode("utf-8")
     req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=15):
@@ -44,7 +45,7 @@ def notify(text: str):
 
 
 # ================= محرك الاستدعاء الموحد مع Retry =================
-def http_post_json(url: str, headers: dict, payload: dict, timeout: int = 65, retries: int = 2) -> dict:
+def http_post_json(url: str, headers: dict, payload: dict, timeout: int = 75, retries: int = 2) -> dict:
     data = json.dumps(payload).encode("utf-8")
     last_err = None
     for attempt in range(retries + 1):
@@ -81,7 +82,7 @@ def call_openai_compat(url: str, api_key: str, model: str, system_prompt: str, u
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "temperature": 0.4,
+        "temperature": 0.35,
         "max_tokens": 8000,
     }
     res = http_post_json(url, headers, payload)
@@ -101,7 +102,7 @@ def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_pa
             m["id"]
             for m in data.get("data", [])
             if m.get("id")
-            and not re.search(r"whisper|tts|guard|embed|moderation|audio|vision|rerank|reward|parse|cosmos|nemotron-parse", m["id"], re.I)
+            and not re.search(r"whisper|tts|guard|embed|moderation|audio|vision|rerank|reward|parse|cosmos", m["id"], re.I)
         ]
         for pattern in preferred_patterns:
             for m in models:
@@ -143,7 +144,7 @@ def call_gemini(system_prompt: str, user_prompt: str) -> str:
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"parts": [{"text": user_prompt}]}],
-        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 8192},
+        "generationConfig": {"temperature": 0.35, "maxOutputTokens": 8192},
     }
     res = http_post_json(url, HEADERS_BASE, payload)
     return res["candidates"][0]["content"]["parts"][0]["text"]
@@ -152,34 +153,22 @@ def call_gemini(system_prompt: str, user_prompt: str) -> str:
 # ================= تعريف الوكلاء المتاحين =================
 def get_active_agents():
     agents = {}
-
     if KEYS["gemini"]:
-        agents["Gemini (Auto Flash)"] = {
-            "role": "UI/UX Design, Colors & Copywriting",
-            "fn": call_gemini,
-        }
-
+        agents["Gemini (Auto Flash)"] = {"role": "Architecture, UI/UX & Full Project Structure", "fn": call_gemini}
     if KEYS["groq"]:
-        groq_model = pick_openai_model(
+        m = pick_openai_model(
             "https://api.groq.com/openai/v1/models",
             KEYS["groq"],
             "llama-3.3-70b-versatile",
             (r"llama-4", r"qwen", r"llama-3\.3", r"deepseek", r"llama"),
         )
-        agents[f"Groq ({groq_model})"] = {
-            "role": "Logic, Interactivity & localStorage",
-            "fn": lambda s, u, m=groq_model: call_openai_compat(
-                "https://api.groq.com/openai/v1/chat/completions",
-                KEYS["groq"],
-                m,
-                s,
-                u,
-            ),
+        agents[f"Groq ({m})"] = {
+            "role": "Core Logic, JS/Python Modules & State Management",
+            "fn": lambda s, u, mod=m: call_openai_compat("https://api.groq.com/openai/v1/chat/completions", KEYS["groq"], mod, s, u),
         }
-
     if KEYS["cf_token"] and KEYS["cf_account"]:
         agents["Cloudflare AI"] = {
-            "role": "Lightweight Fast Architecture",
+            "role": "Fast Modular Full-Stack Implementation",
             "fn": lambda s, u: call_openai_compat(
                 f"https://api.cloudflare.com/client/v4/accounts/{KEYS['cf_account']}/ai/v1/chat/completions",
                 KEYS["cf_token"],
@@ -188,10 +177,9 @@ def get_active_agents():
                 u,
             ),
         }
-
     if KEYS["openrouter"]:
         agents["OpenRouter (Auto Free)"] = {
-            "role": "Clean HTML/CSS Structure & Responsiveness",
+            "role": "Clean Modular CSS/HTML & Documentation",
             "fn": lambda s, u: call_openai_compat(
                 "https://openrouter.ai/api/v1/chat/completions",
                 KEYS["openrouter"],
@@ -201,95 +189,96 @@ def get_active_agents():
                 {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem AI Council"},
             ),
         }
-
     if KEYS["nvidia"]:
-        nv_model = pick_openai_model(
+        m = pick_openai_model(
             "https://integrate.api.nvidia.com/v1/models",
             KEYS["nvidia"],
             "meta/llama-3.3-70b-instruct",
-            (r"llama-4", r"qwen.*coder", r"qwen", r"deepseek", r"llama-3\.3", r"mistral"),
+            (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3", r"mistral"),
         )
-        agents[f"NVIDIA ({nv_model.split('/')[-1]})"] = {
-            "role": "Security, Bug Detection & Code Review",
-            "fn": lambda s, u, m=nv_model: call_openai_compat(
-                "https://integrate.api.nvidia.com/v1/chat/completions",
-                KEYS["nvidia"],
-                m,
-                s,
-                u,
-            ),
+        agents[f"NVIDIA ({m.split('/')[-1]})"] = {
+            "role": "Security, Bug Detection & Cross-File Review",
+            "fn": lambda s, u, mod=m: call_openai_compat("https://integrate.api.nvidia.com/v1/chat/completions", KEYS["nvidia"], mod, s, u),
         }
-
     if KEYS["sambanova"]:
-        sb_model = pick_openai_model(
+        m = pick_openai_model(
             "https://api.sambanova.ai/v1/models",
             KEYS["sambanova"],
             "Meta-Llama-3.3-70B-Instruct",
             (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3", r"llama"),
         )
-        agents[f"SambaNova ({sb_model})"] = {
-            "role": "Final Judge & Synthesizer",
-            "fn": lambda s, u, m=sb_model: call_openai_compat(
-                "https://api.sambanova.ai/v1/chat/completions",
-                KEYS["sambanova"],
-                m,
-                s,
-                u,
-            ),
+        agents[f"SambaNova ({m})"] = {
+            "role": "Final Architect & Multi-File Synthesizer",
+            "fn": lambda s, u, mod=m: call_openai_compat("https://api.sambanova.ai/v1/chat/completions", KEYS["sambanova"], mod, s, u),
         }
-
     return agents
 
 
-# ================= استخراج وفحص HTML برمجياً =================
-def extract_html(text: str) -> str:
-    if not text:
-        return ""
-    match = re.search(r"<!DOCTYPE html>.*?</html>", text, flags=re.IGNORECASE | re.DOTALL)
-    if match:
-        return match.group(0).strip()
-    match = re.search(r"<html.*?</html>", text, flags=re.IGNORECASE | re.DOTALL)
-    if match:
-        return "<!DOCTYPE html>\n" + match.group(0).strip()
-    return text.strip()
+# ================= استخراج وحفظ الملفات المتعددة =================
+def parse_multifile_output(text: str) -> tuple[str, dict]:
+    slug_match = re.search(r"=== PROJECT:\s*([a-zA-Z0-9_-]+)\s*===", text)
+    slug = slug_match.group(1).lower() if slug_match else f"project-{int(time.time()) % 100000}"
+
+    files = {}
+    pattern = re.compile(r"=== FILE:\s*([^\n=]+?)\s*===\n(.*?)(?=\n=== FILE:|\n=== END FILE ===|\Z)", re.DOTALL)
+    for m in pattern.finditer(text):
+        rel_path = m.group(1).strip().lstrip("/\\").replace("\\", "/")
+        content = m.group(2).strip()
+        fence = re.match(r"^```[a-zA-Z0-9_-]*\n(.*?)```$", content, flags=re.DOTALL)
+        if fence:
+            content = fence.group(1).strip()
+        if rel_path and ".." not in rel_path.split("/") and content:
+            files[rel_path] = content
+
+    # شبكة أمان: إذا أرجع النموذج HTML عادياً دون وسوم FILE
+    if not files and "<html" in text.lower():
+        html_match = re.search(r"<!DOCTYPE html>.*?</html>", text, flags=re.IGNORECASE | re.DOTALL)
+        if html_match:
+            files["index.html"] = html_match.group(0).strip()
+
+    return slug, files
 
 
-def static_validate(html: str) -> list:
-    issues = []
-    lower = html.lower()
-    if "<html" not in lower or "</html>" not in lower:
-        issues.append("ملف HTML مقطوع أو يفتقد وسم الإغلاق </html>")
-    if "viewport" not in lower:
-        issues.append("يفتقد وسم meta viewport للتجاوب مع الهاتف")
-    if "<script" in lower and "</script>" not in lower:
-        issues.append("وسم <script> غير مغلق")
-    if len(html) < 400:
-        issues.append("الكود قصير جداً وقد يكون غير مكتمل")
-    return issues
+def write_project_files(slug: str, files: dict) -> Path:
+    project_dir = Path("projects") / slug
+    project_dir.mkdir(parents=True, exist_ok=True)
+    for rel_path, content in files.items():
+        target = project_dir / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    return project_dir
 
 
-# ================= التشغيل الرئيسي للمجلس =================
+# ================= التشغيل الرئيسي للمجلس متعدد الملفات =================
 def main():
     agents = get_active_agents()
     if not agents:
         notify("❌ لا توجد أي مفاتيح API مفعلة في GitHub Secrets.")
         raise SystemExit(1)
 
-    mode_label = "مجلس النماذج الكامل (Council)" if MODE == "council" else "البناء السريع (Fast)"
+    mode_label = "مجلس النماذج متعدد الملفات (Council)" if MODE == "council" else "البناء السريع متعدد الملفات (Fast)"
     notify(f"🚀 بدأ العمل بوضع: {mode_label}\n📝 الطلب: {PROMPT[:120]}\n🤖 الوكلاء المتاحون: {len(agents)}")
 
     all_names = list(agents.keys())
     if MODE == "fast":
         builder_names = all_names[:2]
     else:
-        preferred_builders = [n for n in all_names if not n.startswith(("SambaNova", "NVIDIA"))]
-        builder_names = preferred_builders if preferred_builders else all_names
+        preferred = [n for n in all_names if not n.startswith(("SambaNova", "NVIDIA"))]
+        builder_names = preferred if preferred else all_names
 
-    # --- الجولة 1: البناء المتوازي ---
+    # --- الجولة 1: البناء المتوازي لمشاريع متعددة الملفات ---
     build_sys = (
-        "You are an expert frontend engineer. Build a complete, single-file production web app (HTML + CSS + JS in one index.html). "
-        "Use modern responsive CSS, clean UI, working JavaScript logic with localStorage where appropriate, and RTL support if Arabic is requested. "
-        "Return ONLY raw HTML starting with <!DOCTYPE html> and ending with </html>. No markdown fences or explanations."
+        "You are a senior software engineer. Build a COMPLETE, modular, multi-file project (not a single monolithic file unless trivial). "
+        "Create all necessary folders and files (e.g., index.html, css/style.css, js/app.js, js/storage.js, README.md, or Python/Node files as needed). "
+        "Output ONLY using this exact format:\n"
+        "=== PROJECT: short-kebab-name ===\n"
+        "=== FILE: index.html ===\n"
+        "<code here>\n"
+        "=== END FILE ===\n"
+        "=== FILE: css/style.css ===\n"
+        "<code here>\n"
+        "=== END FILE ===\n"
+        "Ensure all relative paths, imports, and IDs match across files."
     )
 
     drafts = {}
@@ -297,25 +286,24 @@ def main():
     def run_builder(name):
         t0 = time.time()
         role = agents[name]["role"]
-        user_msg = f"Focus especially on your strength ({role}).\nUser Request: {PROMPT}"
-        out = agents[name]["fn"](build_sys, user_msg)
-        html = extract_html(out)
-        if len(html) < 300:
-            raise RuntimeError("Output too short / invalid HTML")
-        return name, html, round(time.time() - t0, 1)
+        out = agents[name]["fn"](build_sys, f"Strength: {role}\nProject Request: {PROMPT}")
+        slug, files = parse_multifile_output(out)
+        if not files:
+            raise RuntimeError("No valid files parsed")
+        return name, slug, files, out, round(time.time() - t0, 1)
 
     with ThreadPoolExecutor(max_workers=len(builder_names)) as ex:
         futures = {ex.submit(run_builder, n): n for n in builder_names}
         for f in as_completed(futures):
             name = futures[f]
             try:
-                _, html, secs = f.result()
-                drafts[name] = html
-                notify(f"✅ [{name}] أنهى مسودته في {secs} ثانية.")
+                _, slug, files, raw, secs = f.result()
+                drafts[name] = {"slug": slug, "files": files, "raw": raw}
+                notify(f"✅ [{name}] بنى مشروعاً من {len(files)} ملفات في {secs} ثانية.")
             except Exception as e:
                 notify(f"⚠️ [{name}] فشل ({e}) — تم استبعاده والبقية مستمرون.")
 
-    # شبكة أمان: إذا فشل البناة المختارون، جرّب بقية الوكلاء المتاحين
+    # شبكة أمان: إذا فشل البناة المختارون في وضع Fast، جرّب بقية الوكلاء المتاحين
     if not drafts and len(builder_names) < len(all_names):
         backup_builders = [n for n in all_names if n not in builder_names]
         notify(f"🔄 جاري التحويل التلقائي للوكلاء الاحتياطيين ({len(backup_builders)})...")
@@ -324,108 +312,29 @@ def main():
             for f in as_completed(futures):
                 name = futures[f]
                 try:
-                    _, html, secs = f.result()
-                    drafts[name] = html
-                    notify(f"✅ [{name}] (احتياطي) أنهى مسودته في {secs} ثانية.")
+                    _, slug, files, raw, secs = f.result()
+                    drafts[name] = {"slug": slug, "files": files, "raw": raw}
+                    notify(f"✅ [{name}] (احتياطي) بنى مشروعاً من {len(files)} ملفات في {secs} ثانية.")
                 except Exception as e:
                     notify(f"⚠️ [{name}] فشل ({e}).")
 
     if not drafts:
-        notify("❌ فشلت جميع النماذج في الجولة الأولى. تحقق من المفاتيح أو الحدود المجانية.")
+        notify("❌ فشلت جميع النماذج في الجولة الأولى.")
         raise SystemExit(1)
 
     # --- الجولة 2: النقد المتبادل ---
     critiques = []
     if MODE == "council":
         critics = [n for n in all_names if n.startswith(("NVIDIA", "Gemini", "SambaNova"))][:3]
-        combined_preview = ""
-        for idx, (b_name, code) in enumerate(drafts.items(), 1):
-            combined_preview += f"\n--- DRAFT {idx} by {b_name} ---\n{code[:4500]}\n"
+        preview = ""
+        for idx, (b_name, d) in enumerate(drafts.items(), 1):
+            file_list = ", ".join(d["files"].keys())
+            preview += f"\n--- DRAFT {idx} ({b_name}) | Files: {file_list} ---\n{d['raw'][:4500]}\n"
 
         critique_sys = (
-            "You are a senior code & UX reviewer. Review the provided HTML app drafts for the user's request. "
-            "List concisely: 1) JS bugs or broken buttons, 2) UI/Responsive flaws, 3) Best parts to keep from each draft. Max 120 words."
+            "You are a senior architect & QA reviewer. Review these multi-file project drafts. "
+            "List concisely: 1) Broken imports/paths between files, 2) JS/logic bugs, 3) Best architecture & files to combine. Max 130 words."
         )
-
-        def run_critic(name):
-            return name, agents[name]["fn"](critique_sys, f"Request: {PROMPT}\n{combined_preview}")
 
         with ThreadPoolExecutor(max_workers=max(1, len(critics))) as ex:
-            futures = {ex.submit(run_critic, c): c for c in critics}
-            for f in as_completed(futures):
-                c_name = futures[f]
-                try:
-                    _, review = f.result()
-                    critiques.append(f"[{c_name}]:\n{review}")
-                except Exception as e:
-                    notify(f"⚠️ الناقد [{c_name}] تعثر ({e}) — تم التجاوز.")
-
-        notify(f"⚔️ انتهت جولة النقد المتبادل ({len(critiques)} تقارير مراجعة).")
-
-    # --- الجولة 3: الحَكَم والدمج النهائي (البدء بالأسرع والأعلى سعة) ---
-    final_html = ""
-    judge_priority = ("Gemini", "Cloudflare", "SambaNova", "NVIDIA", "Groq", "OpenRouter")
-    judge_order = sorted(
-        all_names,
-        key=lambda n: next((i for i, p in enumerate(judge_priority) if n.startswith(p)), 99),
-    )
-
-    if len(drafts) == 1 and not critiques:
-        final_html = next(iter(drafts.values()))
-        judge_used = next(iter(drafts.keys()))
-    else:
-        synth_sys = (
-            "You are the Lead Architect & Final Judge. Combine the best UI, cleanest code, and working features from all drafts, "
-            "and fix every single bug mentioned in the critiques. Output ONLY the final complete single-file HTML starting with <!DOCTYPE html> and ending with </html>."
-        )
-        synth_user = f"User Request: {PROMPT}\n\n"
-        for b_name, code in drafts.items():
-            synth_user += f"=== DRAFT ({b_name}) ===\n{code[:5500]}\n\n"
-        if critiques:
-            synth_user += "=== CRITIQUES ===\n" + "\n\n".join(critiques)
-
-        judge_used = "Fallback Best Draft"
-        for j_name in judge_order:
-            try:
-                raw_final = agents[j_name]["fn"](synth_sys, synth_user)
-                candidate = extract_html(raw_final)
-                if len(candidate) >= 400 and "</html>" in candidate.lower():
-                    final_html = candidate
-                    judge_used = j_name
-                    notify(f"⚖️ الحَكَم [{j_name}] أتمّ الدمج النهائي بنجاح.")
-                    break
-            except Exception as e:
-                notify(f"⚠️ الحَكَم [{j_name}] فشل ({e}) — جاري التحويل للحَكَم البديل...")
-
-        if not final_html:
-            judge_used, final_html = max(drafts.items(), key=lambda kv: len(kv[1]))
-            notify(f"🛡️ تم اعتماد أفضل مسودة ناجحة من [{judge_used}] كنسخة نهائية.")
-
-    # --- الفحص البرمجي المحلي وحفظ الملفات ---
-    issues = static_validate(final_html)
-    with open("index.html", "w", encoding="utf-8") as f:
-        f.write(final_html)
-
-    readme = (
-        f"# Multi-Agent AI Council Build\n\n"
-        f"- **Prompt:** {PROMPT}\n"
-        f"- **Mode:** `{MODE}`\n"
-        f"- **Successful Builders:** {', '.join(drafts.keys())}\n"
-        f"- **Critics:** {len(critiques)}\n"
-        f"- **Final Judge:** {judge_used}\n"
-        f"- **Static Check:** {'Passed' if not issues else '; '.join(issues)}\n"
-    )
-    with open("README.md", "w", encoding="utf-8") as f:
-        f.write(readme)
-
-    status_note = "✅ الفحص البرمجي سليم." if not issues else f"⚠️ ملاحظات فحص: {', '.join(issues)}"
-    notify(
-        f"🎉 اكتمل البناء وجاري النشر على GitHub Pages!\n"
-        f"⚖️ الحَكَم: {judge_used}\n"
-        f"{status_note}\n"
-        f"🔗 الرابط (خلال دقيقة): https://haithem-feb.github.io/haithem-agents/"
-    )
-
-
-if __name__ == "__main__":
-    main()
+            futures = {
