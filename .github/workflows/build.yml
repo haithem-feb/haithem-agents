@@ -1,14 +1,14 @@
-name: Multi-Agent App Builder
+name: Multi-Agent AI Council Build & Deploy
 
 on:
   workflow_dispatch:
     inputs:
       prompt:
-        description: "App idea or build prompt"
+        description: "App or Project Description"
         required: true
         type: string
       mode:
-        description: "Build mode: council (all agents) or fast (2 agents)"
+        description: "council or fast"
         required: false
         default: "council"
         type: choice
@@ -16,7 +16,7 @@ on:
           - council
           - fast
       chat_id:
-        description: "Telegram Chat ID for live notifications"
+        description: "Telegram Chat ID"
         required: false
         default: ""
         type: string
@@ -25,7 +25,7 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  build-and-deploy:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -36,7 +36,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run Parallel AI Council
+      - name: Set up Node.js (for Vercel CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run Multi-File AI Council
         env:
           APP_PROMPT: ${{ github.event.inputs.prompt }}
           BUILD_MODE: ${{ github.event.inputs.mode }}
@@ -51,10 +56,32 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: python3 agents.py
 
-      - name: Commit and Push Built App
+      - name: Commit and Push Multi-File Project
         run: |
           git config user.name "Haithem AI Council"
           git config user.email "actions@github.com"
-          git add index.html README.md
-          git diff --staged --quiet || git commit -m "AI Council build: ${{ github.event.inputs.mode }}"
+          git add projects/
+          git diff --staged --quiet || git commit -m "AI Council multi-file project build"
           git push
+
+      - name: Deploy Project to Vercel & Notify Telegram
+        if: ${{ secrets.VERCEL_TOKEN != '' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ github.event.inputs.chat_id }}
+        run: |
+          PROJECT_DIR=$(ls -td projects/*/ 2>/dev/null | head -n 1 | sed 's:/*$::')
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "No project directory found to deploy."
+            exit 0
+          fi
+          echo "Deploying $PROJECT_DIR to Vercel..."
+          VERCEL_URL=$(npx --yes vercel deploy "$PROJECT_DIR" --prod --yes --token "$VERCEL_TOKEN" | grep -Eo 'https://[a-zA-Z0-9._-]+\.vercel\.app' | tail -n 1)
+          if [ -n "$VERCEL_URL" ] && [ -n "$TELEGRAM_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+              -H "Content-Type: application/json" \
+              -d "{\"chat_id\":\"${TELEGRAM_CHAT_ID}\",\"text\":\"🚀 تم نشر المشروع أونلاين تلقائياً على Vercel!\n📂 المجلد: ${PROJECT_DIR}\n🌐 الرابط المباشر: ${VERCEL_URL}\"}"
+          else
+            echo "Vercel URL not captured or Telegram chat_id missing."
+          fi
