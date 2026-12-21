@@ -57,7 +57,6 @@ def http_post_json(url: str, headers: dict, payload: dict, timeout: int = 75, re
                 return json.loads(raw)
         except urllib.error.HTTPError as e:
             last_err = f"HTTP {e.code}"
-            # إعادة المحاولة فقط عند الضغط المؤقت 429 أو 503
             if e.code in (429, 503, 502, 504) and attempt < retries:
                 time.sleep(4 * (attempt + 1))
                 continue
@@ -100,36 +99,49 @@ def call_gemini(system_prompt: str, user_prompt: str) -> str:
     return res["candidates"][0]["content"]["parts"][0]["text"]
 
 
+def pick_groq_model() -> str:
+    try:
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {KEYS['groq']}", "User-Agent": HEADERS_BASE["User-Agent"]},
+        )
+        with urllib.request.urlopen(req, timeout=15) as res:
+            data = json.loads(res.read().decode("utf-8", errors="ignore"))
+        models = [
+            m["id"]
+            for m in data.get("data", [])
+            if not re.search(r"whisper|tts|guard|embed|moderation", m["id"], re.I)
+        ]
+        for pattern in (r"llama-4", r"llama-3\.3", r"qwen", r"deepseek", r"llama"):
+            for m in models:
+                if re.search(pattern, m, re.I):
+                    return m
+        if models:
+            return models[0]
+    except Exception:
+        pass
+    return "llama-3.3-70b-versatile"
+
+
 # ================= تعريف الوكلاء المتاحين =================
 def get_active_agents():
     agents = {}
-    if KEYS["groq"]:
-        agents["Groq (Llama 3.3)"] = {
-            "role": "Logic, Interactivity & localStorage",
-            "fn": lambda s, u: call_openai_compat(
-                "https://api.groq.com/openai/v1/chat/completions",
-                KEYS["groq"],
-                "llama-3.3-70b-versatile",
-                s,
-                u,
-            ),
-        }
-    if KEYS["openrouter"]:
-        agents["OpenRouter (Qwen Coder)"] = {
-            "role": "Clean HTML/CSS Structure & Responsiveness",
-            "fn": lambda s, u: call_openai_compat(
-                "https://openrouter.ai/api/v1/chat/completions",
-                KEYS["openrouter"],
-                "qwen/qwen-2.5-coder-32b-instruct:free",
-                s,
-                u,
-                {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem AI Council"},
-            ),
-        }
     if KEYS["gemini"]:
         agents["Gemini (2.5 Flash)"] = {
             "role": "UI/UX Design, Colors & Copywriting",
             "fn": call_gemini,
+        }
+    if KEYS["groq"]:
+        groq_model = pick_groq_model()
+        agents[f"Groq ({groq_model})"] = {
+            "role": "Logic, Interactivity & localStorage",
+            "fn": lambda s, u, m=groq_model: call_openai_compat(
+                "https://api.groq.com/openai/v1/chat/completions",
+                KEYS["groq"],
+                m,
+                s,
+                u,
+            ),
         }
     if KEYS["cf_token"] and KEYS["cf_account"]:
         agents["Cloudflare AI"] = {
@@ -140,6 +152,18 @@ def get_active_agents():
                 "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
                 s,
                 u,
+            ),
+        }
+    if KEYS["openrouter"]:
+        agents["OpenRouter (Auto Free)"] = {
+            "role": "Clean HTML/CSS Structure & Responsiveness",
+            "fn": lambda s, u: call_openai_compat(
+                "https://openrouter.ai/api/v1/chat/completions",
+                KEYS["openrouter"],
+                "openrouter/free",
+                s,
+                u,
+                {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem AI Council"},
             ),
         }
     if KEYS["nvidia"]:
@@ -204,14 +228,12 @@ def main():
     mode_label = "مجلس النماذج الكامل (Council)" if MODE == "council" else "البناء السريع (Fast)"
     notify(f"🚀 بدأ العمل بوضع: {mode_label}\n📝 الطلب: {PROMPT[:120]}\n🤖 الوكلاء المتاحون: {len(agents)}")
 
-    # اختيار البناة حسب الوضع
-    builder_names = list(agents.keys())
+    all_names = list(agents.keys())
     if MODE == "fast":
-        builder_names = builder_names[:2]
+        builder_names = all_names[:2]
     else:
-        # في وضع المجلس: نترك SambaNova و NVIDIA للنقد والدمج إن وجدا، والبقية للبناء المتوازي
-        preferred_builders = [n for n in ["Groq (Llama 3.3)", "OpenRouter (Qwen Coder)", "Gemini (2.5 Flash)", "Cloudflare AI"] if n in agents]
-        builder_names = preferred_builders if preferred_builders else builder_names
+        preferred_builders = [n for n in all_names if not n.startswith(("SambaNova", "NVIDIA"))]
+        builder_names = preferred_builders if preferred_builders else all_names
 
     # --- الجولة 1: البناء المتوازي ---
     build_sys = (
@@ -245,14 +267,30 @@ def main():
                 failed_agents.append(f"{name}: {e}")
                 notify(f"⚠️ [{name}] فشل ({e}) — تم استبعاده والبقية مستمرون.")
 
+    # شبكة أمان: إذا فشل البناة المختارون في وضع Fast، جرّب بقية الوكلاء المتاحين تلقائياً
+    if not drafts and len(builder_names) < len(all_names):
+        backup_builders = [n for n in all_names if n not in builder_names]
+        notify(f"🔄 جاري التحويل التلقائي للوكلاء الاحتياطيين ({len(backup_builders)})...")
+        with ThreadPoolExecutor(max_workers=len(backup_builders)) as ex:
+            futures = {ex.submit(run_builder, n): n for n in backup_builders}
+            for f in as_completed(futures):
+                name = futures[f]
+                try:
+                    _, html, secs = f.result()
+                    drafts[name] = html
+                    notify(f"✅ [{name}] (احتياطي) أنهى مسودته في {secs} ثانية.")
+                except Exception as e:
+                    failed_agents.append(f"{name}: {e}")
+                    notify(f"⚠️ [{name}] فشل ({e}).")
+
     if not drafts:
         notify("❌ فشلت جميع النماذج في الجولة الأولى. تحقق من المفاتيح أو الحدود المجانية.")
         raise SystemExit(1)
 
-    # --- الجولة 2: النقد المتبادل (في وضع council وعند وجود أكثر من مسودة أو وكيل مراجعة) ---
+    # --- الجولة 2: النقد المتبادل ---
     critiques = []
     if MODE == "council":
-        critics = [n for n in ["NVIDIA NIM", "Groq (Llama 3.3)", "Gemini (2.5 Flash)"] if n in agents][:3]
+        critics = [n for n in all_names if n.startswith(("NVIDIA", "Groq", "Gemini"))][:3]
         combined_preview = ""
         for idx, (b_name, code) in enumerate(drafts.items(), 1):
             combined_preview += f"\n--- DRAFT {idx} by {b_name} ---\n{code[:6000]}\n"
@@ -279,7 +317,11 @@ def main():
 
     # --- الجولة 3: الحَكَم والدمج النهائي ---
     final_html = ""
-    judge_order = [n for n in ["SambaNova", "Gemini (2.5 Flash)", "Groq (Llama 3.3)", "OpenRouter (Qwen Coder)", "NVIDIA NIM", "Cloudflare AI"] if n in agents]
+    judge_priority = ("SambaNova", "Gemini", "Groq", "OpenRouter", "NVIDIA", "Cloudflare")
+    judge_order = sorted(
+        all_names,
+        key=lambda n: next((i for i, p in enumerate(judge_priority) if n.startswith(p)), 99),
+    )
 
     if len(drafts) == 1 and not critiques:
         final_html = next(iter(drafts.values()))
@@ -309,7 +351,6 @@ def main():
                 notify(f"⚠️ الحَكَم [{j_name}] فشل ({e}) — جاري التحويل للحَكَم البديل...")
 
         if not final_html:
-            # اختيار أطول مسودة ناجحة كشبكة أمان
             judge_used, final_html = max(drafts.items(), key=lambda kv: len(kv[1]))
             notify(f"🛡️ تم اعتماد أفضل مسودة ناجحة من [{judge_used}] كنسخة نهائية.")
 
