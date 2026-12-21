@@ -44,7 +44,7 @@ def notify(text: str):
 
 
 # ================= محرك الاستدعاء الموحد مع Retry =================
-def http_post_json(url: str, headers: dict, payload: dict, timeout: int = 75, retries: int = 2) -> dict:
+def http_post_json(url: str, headers: dict, payload: dict, timeout: int = 65, retries: int = 2) -> dict:
     data = json.dumps(payload).encode("utf-8")
     last_err = None
     for attempt in range(retries + 1):
@@ -58,13 +58,13 @@ def http_post_json(url: str, headers: dict, payload: dict, timeout: int = 75, re
         except urllib.error.HTTPError as e:
             last_err = f"HTTP {e.code}"
             if e.code in (429, 503, 502, 504) and attempt < retries:
-                time.sleep(4 * (attempt + 1))
+                time.sleep(3 * (attempt + 1))
                 continue
             raise RuntimeError(last_err)
         except Exception as e:
             last_err = str(e)
             if attempt < retries:
-                time.sleep(3)
+                time.sleep(2)
                 continue
             raise RuntimeError(last_err)
     raise RuntimeError(last_err or "Unknown error")
@@ -88,8 +88,58 @@ def call_openai_compat(url: str, api_key: str, model: str, system_prompt: str, u
     return res["choices"][0]["message"]["content"]
 
 
+# ================= الاكتشاف التلقائي للنماذج النشطة =================
+def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_patterns: tuple) -> str:
+    try:
+        req = urllib.request.Request(
+            models_url,
+            headers={"Authorization": f"Bearer {api_key}", "User-Agent": HEADERS_BASE["User-Agent"]},
+        )
+        with urllib.request.urlopen(req, timeout=15) as res:
+            data = json.loads(res.read().decode("utf-8", errors="ignore"))
+        models = [
+            m["id"]
+            for m in data.get("data", [])
+            if m.get("id")
+            and not re.search(r"whisper|tts|guard|embed|moderation|audio|vision|rerank|reward|parse|cosmos|nemotron-parse", m["id"], re.I)
+        ]
+        for pattern in preferred_patterns:
+            for m in models:
+                if re.search(pattern, m, re.I):
+                    return m
+        if models:
+            return models[0]
+    except Exception:
+        pass
+    return fallback
+
+
+def pick_gemini_model() -> str:
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={KEYS['gemini']}"
+        req = urllib.request.Request(url, headers={"User-Agent": HEADERS_BASE["User-Agent"]})
+        with urllib.request.urlopen(req, timeout=15) as res:
+            data = json.loads(res.read().decode("utf-8", errors="ignore"))
+        candidates = [
+            m["name"]
+            for m in data.get("models", [])
+            if "generateContent" in m.get("supportedGenerationMethods", [])
+            and re.search(r"flash", m.get("name", ""), re.I)
+            and not re.search(r"tts|image|audio|embedding|robotics|computer-use|live", m.get("name", ""), re.I)
+        ]
+        for preferred in ("models/gemini-3.5-flash-lite", "models/gemini-3.5-flash", "models/gemini-3.0-flash"):
+            if preferred in candidates:
+                return preferred
+        if candidates:
+            return sorted(candidates, reverse=True)[0]
+    except Exception:
+        pass
+    return "models/gemini-3.5-flash-lite"
+
+
 def call_gemini(system_prompt: str, user_prompt: str) -> str:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={KEYS['gemini']}"
+    model_name = pick_gemini_model()
+    url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={KEYS['gemini']}"
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"parts": [{"text": user_prompt}]}],
@@ -99,40 +149,23 @@ def call_gemini(system_prompt: str, user_prompt: str) -> str:
     return res["candidates"][0]["content"]["parts"][0]["text"]
 
 
-def pick_groq_model() -> str:
-    try:
-        req = urllib.request.Request(
-            "https://api.groq.com/openai/v1/models",
-            headers={"Authorization": f"Bearer {KEYS['groq']}", "User-Agent": HEADERS_BASE["User-Agent"]},
-        )
-        with urllib.request.urlopen(req, timeout=15) as res:
-            data = json.loads(res.read().decode("utf-8", errors="ignore"))
-        models = [
-            m["id"]
-            for m in data.get("data", [])
-            if not re.search(r"whisper|tts|guard|embed|moderation", m["id"], re.I)
-        ]
-        for pattern in (r"llama-4", r"llama-3\.3", r"qwen", r"deepseek", r"llama"):
-            for m in models:
-                if re.search(pattern, m, re.I):
-                    return m
-        if models:
-            return models[0]
-    except Exception:
-        pass
-    return "llama-3.3-70b-versatile"
-
-
 # ================= تعريف الوكلاء المتاحين =================
 def get_active_agents():
     agents = {}
+
     if KEYS["gemini"]:
-        agents["Gemini (2.5 Flash)"] = {
+        agents["Gemini (Auto Flash)"] = {
             "role": "UI/UX Design, Colors & Copywriting",
             "fn": call_gemini,
         }
+
     if KEYS["groq"]:
-        groq_model = pick_groq_model()
+        groq_model = pick_openai_model(
+            "https://api.groq.com/openai/v1/models",
+            KEYS["groq"],
+            "llama-3.3-70b-versatile",
+            (r"llama-4", r"qwen", r"llama-3\.3", r"deepseek", r"llama"),
+        )
         agents[f"Groq ({groq_model})"] = {
             "role": "Logic, Interactivity & localStorage",
             "fn": lambda s, u, m=groq_model: call_openai_compat(
@@ -143,6 +176,7 @@ def get_active_agents():
                 u,
             ),
         }
+
     if KEYS["cf_token"] and KEYS["cf_account"]:
         agents["Cloudflare AI"] = {
             "role": "Lightweight Fast Architecture",
@@ -154,6 +188,7 @@ def get_active_agents():
                 u,
             ),
         }
+
     if KEYS["openrouter"]:
         agents["OpenRouter (Auto Free)"] = {
             "role": "Clean HTML/CSS Structure & Responsiveness",
@@ -166,28 +201,43 @@ def get_active_agents():
                 {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem AI Council"},
             ),
         }
+
     if KEYS["nvidia"]:
-        agents["NVIDIA NIM"] = {
+        nv_model = pick_openai_model(
+            "https://integrate.api.nvidia.com/v1/models",
+            KEYS["nvidia"],
+            "meta/llama-3.3-70b-instruct",
+            (r"llama-4", r"qwen.*coder", r"qwen", r"deepseek", r"llama-3\.3", r"mistral"),
+        )
+        agents[f"NVIDIA ({nv_model.split('/')[-1]})"] = {
             "role": "Security, Bug Detection & Code Review",
-            "fn": lambda s, u: call_openai_compat(
+            "fn": lambda s, u, m=nv_model: call_openai_compat(
                 "https://integrate.api.nvidia.com/v1/chat/completions",
                 KEYS["nvidia"],
-                "meta/llama-3.3-70b-instruct",
+                m,
                 s,
                 u,
             ),
         }
+
     if KEYS["sambanova"]:
-        agents["SambaNova"] = {
+        sb_model = pick_openai_model(
+            "https://api.sambanova.ai/v1/models",
+            KEYS["sambanova"],
+            "Meta-Llama-3.3-70B-Instruct",
+            (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3", r"llama"),
+        )
+        agents[f"SambaNova ({sb_model})"] = {
             "role": "Final Judge & Synthesizer",
-            "fn": lambda s, u: call_openai_compat(
+            "fn": lambda s, u, m=sb_model: call_openai_compat(
                 "https://api.sambanova.ai/v1/chat/completions",
                 KEYS["sambanova"],
-                "Meta-Llama-3.3-70B-Instruct",
+                m,
                 s,
                 u,
             ),
         }
+
     return agents
 
 
@@ -243,7 +293,6 @@ def main():
     )
 
     drafts = {}
-    failed_agents = []
 
     def run_builder(name):
         t0 = time.time()
@@ -264,10 +313,9 @@ def main():
                 drafts[name] = html
                 notify(f"✅ [{name}] أنهى مسودته في {secs} ثانية.")
             except Exception as e:
-                failed_agents.append(f"{name}: {e}")
                 notify(f"⚠️ [{name}] فشل ({e}) — تم استبعاده والبقية مستمرون.")
 
-    # شبكة أمان: إذا فشل البناة المختارون في وضع Fast، جرّب بقية الوكلاء المتاحين تلقائياً
+    # شبكة أمان: إذا فشل البناة المختارون، جرّب بقية الوكلاء المتاحين
     if not drafts and len(builder_names) < len(all_names):
         backup_builders = [n for n in all_names if n not in builder_names]
         notify(f"🔄 جاري التحويل التلقائي للوكلاء الاحتياطيين ({len(backup_builders)})...")
@@ -280,7 +328,6 @@ def main():
                     drafts[name] = html
                     notify(f"✅ [{name}] (احتياطي) أنهى مسودته في {secs} ثانية.")
                 except Exception as e:
-                    failed_agents.append(f"{name}: {e}")
                     notify(f"⚠️ [{name}] فشل ({e}).")
 
     if not drafts:
@@ -290,14 +337,14 @@ def main():
     # --- الجولة 2: النقد المتبادل ---
     critiques = []
     if MODE == "council":
-        critics = [n for n in all_names if n.startswith(("NVIDIA", "Groq", "Gemini"))][:3]
+        critics = [n for n in all_names if n.startswith(("NVIDIA", "Gemini", "SambaNova"))][:3]
         combined_preview = ""
         for idx, (b_name, code) in enumerate(drafts.items(), 1):
-            combined_preview += f"\n--- DRAFT {idx} by {b_name} ---\n{code[:6000]}\n"
+            combined_preview += f"\n--- DRAFT {idx} by {b_name} ---\n{code[:4500]}\n"
 
         critique_sys = (
             "You are a senior code & UX reviewer. Review the provided HTML app drafts for the user's request. "
-            "List concisely: 1) JS bugs or broken buttons, 2) UI/Responsive flaws, 3) Best parts to keep from each draft. Max 150 words."
+            "List concisely: 1) JS bugs or broken buttons, 2) UI/Responsive flaws, 3) Best parts to keep from each draft. Max 120 words."
         )
 
         def run_critic(name):
@@ -315,9 +362,9 @@ def main():
 
         notify(f"⚔️ انتهت جولة النقد المتبادل ({len(critiques)} تقارير مراجعة).")
 
-    # --- الجولة 3: الحَكَم والدمج النهائي ---
+    # --- الجولة 3: الحَكَم والدمج النهائي (البدء بالأسرع والأعلى سعة) ---
     final_html = ""
-    judge_priority = ("SambaNova", "Gemini", "Groq", "OpenRouter", "NVIDIA", "Cloudflare")
+    judge_priority = ("Gemini", "Cloudflare", "SambaNova", "NVIDIA", "Groq", "OpenRouter")
     judge_order = sorted(
         all_names,
         key=lambda n: next((i for i, p in enumerate(judge_priority) if n.startswith(p)), 99),
@@ -333,7 +380,7 @@ def main():
         )
         synth_user = f"User Request: {PROMPT}\n\n"
         for b_name, code in drafts.items():
-            synth_user += f"=== DRAFT ({b_name}) ===\n{code[:7000]}\n\n"
+            synth_user += f"=== DRAFT ({b_name}) ===\n{code[:5500]}\n\n"
         if critiques:
             synth_user += "=== CRITIQUES ===\n" + "\n\n".join(critiques)
 
