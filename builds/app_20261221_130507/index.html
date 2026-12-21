@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>قائمة المهام العصرية</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="app-container">
+        <header>
+            <h1>مهامي</h1>
+            <p id="date-display"></p>
+        </header>
+
+        <div class="input-section">
+            <input type="text" id="task-input" placeholder="ما الذي تريد إنجازه؟" autocomplete="off">
+            <button id="add-btn">إضافة</button>
+        </div>
+
+        <div class="filters">
+            <button class="filter-btn active" data-filter="all">الكل</button>
+            <button class="filter-btn" data-filter="active">النشطة</button>
+            <button class="filter-btn" data-filter="completed">المكتملة</button>
+        </div>
+
+        <ul id="task-list"></ul>
+
+        <footer class="app-footer">
+            <span id="items-left">0 مهام متبقية</span>
+            <button id="clear-completed">حذف المكتملة</button>
+        </footer>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
