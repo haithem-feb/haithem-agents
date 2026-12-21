@@ -1,238 +1,341 @@
 import os
 import re
 import json
+import time
 import urllib.request
-from datetime import datetime
+import urllib.error
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
-GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-TELEGRAM_TOKEN = os.environ["TELEGRAM_TOKEN"]
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
-OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
-GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
-CHAT_ID = os.environ["CHAT_ID"]
-USER_PROMPT = os.environ["USER_PROMPT"]
-GITHUB_REPO = os.environ["GITHUB_REPOSITORY"]
+# ================= إعدادات البيئة =================
+PROMPT = os.getenv("APP_PROMPT", "Build a modern interactive task manager app with dark mode and Arabic/English support").strip()
+MODE = os.getenv("BUILD_MODE", "council").strip().lower()  # fast | council
+CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
+
+KEYS = {
+    "groq": os.getenv("GROQ_API_KEY", "").strip(),
+    "openrouter": os.getenv("OPENROUTER_API_KEY", "").strip(),
+    "gemini": os.getenv("GEMINI_API_KEY", "").strip(),
+    "sambanova": os.getenv("SAMBANOVA_API_KEY", "").strip(),
+    "nvidia": os.getenv("NVIDIA_API_KEY", "").strip(),
+    "cf_token": os.getenv("CLOUDFLARE_API_TOKEN", "").strip(),
+    "cf_account": os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip(),
+}
+
+HEADERS_BASE = {
+    "Content-Type": "application/json",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+}
 
 
-def send_telegram(text):
+# ================= إشعارات تيليغرام =================
+def notify(text: str):
+    print(f"[LOG] {text}")
+    if not TELEGRAM_TOKEN or not CHAT_ID:
+        return
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    data = json.dumps({"chat_id": CHAT_ID, "text": text}).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    payload = json.dumps({"chat_id": CHAT_ID, "text": text, "disable_web_page_preview": True}).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
     try:
-        urllib.request.urlopen(req, timeout=20)
+        with urllib.request.urlopen(req, timeout=15):
+            pass
     except Exception as e:
-        print("Telegram error:", e)
+        print(f"[TELEGRAM_ERR] {e}")
 
 
-def clean_text(text):
-    return re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
-
-
-def extract_json(text):
-    text = clean_text(text)
-    match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
-    if match:
-        text = match.group(1)
-    else:
-        start = text.find("{")
-        end = text.rfind("}")
-        if start != -1 and end != -1:
-            text = text[start : end + 1]
-    return json.loads(text)
-
-
-def call_gemini(system_prompt, user_content, json_mode=False):
-    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
-    payload = {
-        "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": user_content}]}],
-    }
-    if json_mode:
-        payload["generationConfig"] = {"responseMimeType": "application/json"}
-
+# ================= محرك الاستدعاء الموحد مع Retry =================
+def http_post_json(url: str, headers: dict, payload: dict, timeout: int = 75, retries: int = 2) -> dict:
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": GEMINI_API_KEY,
-        },
-    )
-    with urllib.request.urlopen(req, timeout=90) as res:
-        result = json.loads(res.read().decode("utf-8"))
-        return result["candidates"][0]["content"]["parts"][0]["text"]
+    last_err = None
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as res:
+                raw = res.read().decode("utf-8", errors="ignore").strip()
+                if not raw:
+                    raise ValueError("Empty response body")
+                return json.loads(raw)
+        except urllib.error.HTTPError as e:
+            last_err = f"HTTP {e.code}"
+            # إعادة المحاولة فقط عند الضغط المؤقت 429 أو 503
+            if e.code in (429, 503, 502, 504) and attempt < retries:
+                time.sleep(4 * (attempt + 1))
+                continue
+            raise RuntimeError(last_err)
+        except Exception as e:
+            last_err = str(e)
+            if attempt < retries:
+                time.sleep(3)
+                continue
+            raise RuntimeError(last_err)
+    raise RuntimeError(last_err or "Unknown error")
 
 
-def call_openai_compatible(url, api_key, model, system_prompt, user_content, json_mode=False, extra_headers=None):
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}",
-    }
+def call_openai_compat(url: str, api_key: str, model: str, system_prompt: str, user_prompt: str, extra_headers=None) -> str:
+    headers = dict(HEADERS_BASE)
+    headers["Authorization"] = f"Bearer {api_key}"
     if extra_headers:
         headers.update(extra_headers)
-
     payload = {
         "model": model,
         "messages": [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_content},
+            {"role": "user", "content": user_prompt},
         ],
+        "temperature": 0.4,
+        "max_tokens": 8000,
     }
-    if json_mode:
-        payload["response_format"] = {"type": "json_object"}
-
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers)
-    with urllib.request.urlopen(req, timeout=90) as res:
-        result = json.loads(res.read().decode("utf-8"))
-        return clean_text(result["choices"][0]["message"]["content"])
+    res = http_post_json(url, headers, payload)
+    return res["choices"][0]["message"]["content"]
 
 
-def get_groq_model():
-    req = urllib.request.Request(
-        "https://api.groq.com/openai/v1/models",
-        headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
-    )
-    with urllib.request.urlopen(req, timeout=30) as res:
-        data = json.loads(res.read().decode("utf-8"))
-    models = [
-        m["id"]
-        for m in data.get("data", [])
-        if not re.search(r"whisper|tts|guard|embed|moderation", m["id"], re.I)
-    ]
-    for pattern in [r"qwen", r"llama-4", r"llama-3\.3", r"deepseek"]:
-        for m in models:
-            if re.search(pattern, m, re.I):
-                return m
-    return models[0]
+def call_gemini(system_prompt: str, user_prompt: str) -> str:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={KEYS['gemini']}"
+    payload = {
+        "system_instruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"parts": [{"text": user_prompt}]}],
+        "generationConfig": {"temperature": 0.4, "maxOutputTokens": 8192},
+    }
+    res = http_post_json(url, HEADERS_BASE, payload)
+    return res["candidates"][0]["content"]["parts"][0]["text"]
 
 
-def call_github_models(system_prompt, user_content):
-    return call_openai_compatible(
-        "https://models.github.ai/inference/chat/completions",
-        GITHUB_TOKEN,
-        "openai/gpt-4o-mini",
-        system_prompt,
-        user_content,
-    )
+# ================= تعريف الوكلاء المتاحين =================
+def get_active_agents():
+    agents = {}
+    if KEYS["groq"]:
+        agents["Groq (Llama 3.3)"] = {
+            "role": "Logic, Interactivity & localStorage",
+            "fn": lambda s, u: call_openai_compat(
+                "https://api.groq.com/openai/v1/chat/completions",
+                KEYS["groq"],
+                "llama-3.3-70b-versatile",
+                s,
+                u,
+            ),
+        }
+    if KEYS["openrouter"]:
+        agents["OpenRouter (Qwen Coder)"] = {
+            "role": "Clean HTML/CSS Structure & Responsiveness",
+            "fn": lambda s, u: call_openai_compat(
+                "https://openrouter.ai/api/v1/chat/completions",
+                KEYS["openrouter"],
+                "qwen/qwen-2.5-coder-32b-instruct:free",
+                s,
+                u,
+                {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem AI Council"},
+            ),
+        }
+    if KEYS["gemini"]:
+        agents["Gemini (2.5 Flash)"] = {
+            "role": "UI/UX Design, Colors & Copywriting",
+            "fn": call_gemini,
+        }
+    if KEYS["cf_token"] and KEYS["cf_account"]:
+        agents["Cloudflare AI"] = {
+            "role": "Lightweight Fast Architecture",
+            "fn": lambda s, u: call_openai_compat(
+                f"https://api.cloudflare.com/client/v4/accounts/{KEYS['cf_account']}/ai/v1/chat/completions",
+                KEYS["cf_token"],
+                "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                s,
+                u,
+            ),
+        }
+    if KEYS["nvidia"]:
+        agents["NVIDIA NIM"] = {
+            "role": "Security, Bug Detection & Code Review",
+            "fn": lambda s, u: call_openai_compat(
+                "https://integrate.api.nvidia.com/v1/chat/completions",
+                KEYS["nvidia"],
+                "meta/llama-3.3-70b-instruct",
+                s,
+                u,
+            ),
+        }
+    if KEYS["sambanova"]:
+        agents["SambaNova"] = {
+            "role": "Final Judge & Synthesizer",
+            "fn": lambda s, u: call_openai_compat(
+                "https://api.sambanova.ai/v1/chat/completions",
+                KEYS["sambanova"],
+                "Meta-Llama-3.3-70B-Instruct",
+                s,
+                u,
+            ),
+        }
+    return agents
 
 
-def call_openrouter(model, system_prompt, user_content):
-    return call_openai_compatible(
-        "https://openrouter.ai/api/v1/chat/completions",
-        OPENROUTER_API_KEY,
-        model,
-        system_prompt,
-        user_content,
-        extra_headers={
-            "HTTP-Referer": f"https://github.com/{GITHUB_REPO}",
-            "X-Title": "Haithem Multi-Agent",
-        },
-    )
+# ================= استخراج وفحص HTML برمجياً =================
+def extract_html(text: str) -> str:
+    if not text:
+        return ""
+    match = re.search(r"<!DOCTYPE html>.*?</html>", text, flags=re.IGNORECASE | re.DOTALL)
+    if match:
+        return match.group(0).strip()
+    match = re.search(r"<html.*?</html>", text, flags=re.IGNORECASE | re.DOTALL)
+    if match:
+        return "<!DOCTYPE html>\n" + match.group(0).strip()
+    return text.strip()
 
 
-def call_groq(system_prompt, user_content, json_mode=False):
-    model = get_groq_model()
-    return call_openai_compatible(
-        "https://api.groq.com/openai/v1/chat/completions",
-        GROQ_API_KEY,
-        model,
-        system_prompt,
-        user_content,
-        json_mode=json_mode,
-    )
+def static_validate(html: str) -> list:
+    issues = []
+    lower = html.lower()
+    if "<html" not in lower or "</html>" not in lower:
+        issues.append("ملف HTML مقطوع أو يفتقد وسم الإغلاق </html>")
+    if "viewport" not in lower:
+        issues.append("يفتقد وسم meta viewport للتجاوب مع الهاتف")
+    if "<script" in lower and "</script>" not in lower:
+        issues.append("وسم <script> غير مغلق")
+    if len(html) < 400:
+        issues.append("الكود قصير جداً وقد يكون غير مكتمل")
+    return issues
 
 
-def run_agent(primary_fn, fallback_fn, label):
-    try:
-        return primary_fn(), label
-    except Exception as e:
-        print(f"{label} failed ({e}), switching to fallback...")
-        return fallback_fn(), f"{label} ↩️ Gemini"
-
-
+# ================= التشغيل الرئيسي للمجلس =================
 def main():
-    send_telegram(f"🚀 انطلق فريق الـ 5 وكلاء الهجين للعمل على طلبك:\n{USER_PROMPT}")
+    agents = get_active_agents()
+    if not agents:
+        notify("❌ لا توجد أي مفاتيح API مفعلة في GitHub Secrets.")
+        raise SystemExit(1)
 
-    # 1. مدير المنتج (ChatGPT عبر GitHub Models)
-    send_telegram("📋 [1/5] مدير المنتج (ChatGPT) يحدد الميزات والمتطلبات...")
-    pm_sys = "أنت مدير منتج (Product Manager). حوّل فكرة المستخدم إلى وثيقة متطلبات مختصرة وواضحة: الهدف، الميزات الأساسية (MVP)، وحالات الاستخدام."
-    pm_specs, _ = run_agent(
-        lambda: call_github_models(pm_sys, USER_PROMPT),
-        lambda: call_gemini(pm_sys, USER_PROMPT),
-        "ChatGPT",
+    mode_label = "مجلس النماذج الكامل (Council)" if MODE == "council" else "البناء السريع (Fast)"
+    notify(f"🚀 بدأ العمل بوضع: {mode_label}\n📝 الطلب: {PROMPT[:120]}\n🤖 الوكلاء المتاحون: {len(agents)}")
+
+    # اختيار البناة حسب الوضع
+    builder_names = list(agents.keys())
+    if MODE == "fast":
+        builder_names = builder_names[:2]
+    else:
+        # في وضع المجلس: نترك SambaNova و NVIDIA للنقد والدمج إن وجدا، والبقية للبناء المتوازي
+        preferred_builders = [n for n in ["Groq (Llama 3.3)", "OpenRouter (Qwen Coder)", "Gemini (2.5 Flash)", "Cloudflare AI"] if n in agents]
+        builder_names = preferred_builders if preferred_builders else builder_names
+
+    # --- الجولة 1: البناء المتوازي ---
+    build_sys = (
+        "You are an expert frontend engineer. Build a complete, single-file production web app (HTML + CSS + JS in one index.html). "
+        "Use modern responsive CSS, clean UI, working JavaScript logic with localStorage where appropriate, and RTL support if Arabic is requested. "
+        "Return ONLY raw HTML starting with <!DOCTYPE html> and ending with </html>. No markdown fences or explanations."
     )
 
-    # 2. مصمم الواجهات (DeepSeek عبر OpenRouter)
-    send_telegram("🎨 [2/5] مصمم الواجهات (DeepSeek) يضع نظام الألوان والتصميم...")
-    ux_sys = "أنت مصمم واجهات محترف (UI/UX Designer). بناءً على متطلبات المنتج، حدد لوحة الألوان (Hex codes)، الخطوط، تخطيط الصفحة (Layout)، وتجربة المستخدم المتجاوبة مع الهاتف (Mobile-first) بشكل مختصر ودقيق."
-    ux_in = f"الطلب: {USER_PROMPT}\n\nمتطلبات المنتج:\n{pm_specs}"
-    design_specs, _ = run_agent(
-        lambda: call_openrouter("deepseek/deepseek-r1:free", ux_sys, ux_in),
-        lambda: call_gemini(ux_sys, ux_in),
-        "DeepSeek",
+    drafts = {}
+    failed_agents = []
+
+    def run_builder(name):
+        t0 = time.time()
+        role = agents[name]["role"]
+        user_msg = f"Focus especially on your strength ({role}).\nUser Request: {PROMPT}"
+        out = agents[name]["fn"](build_sys, user_msg)
+        html = extract_html(out)
+        if len(html) < 300:
+            raise RuntimeError("Output too short / invalid HTML")
+        return name, html, round(time.time() - t0, 1)
+
+    with ThreadPoolExecutor(max_workers=len(builder_names)) as ex:
+        futures = {ex.submit(run_builder, n): n for n in builder_names}
+        for f in as_completed(futures):
+            name = futures[f]
+            try:
+                _, html, secs = f.result()
+                drafts[name] = html
+                notify(f"✅ [{name}] أنهى مسودته في {secs} ثانية.")
+            except Exception as e:
+                failed_agents.append(f"{name}: {e}")
+                notify(f"⚠️ [{name}] فشل ({e}) — تم استبعاده والبقية مستمرون.")
+
+    if not drafts:
+        notify("❌ فشلت جميع النماذج في الجولة الأولى. تحقق من المفاتيح أو الحدود المجانية.")
+        raise SystemExit(1)
+
+    # --- الجولة 2: النقد المتبادل (في وضع council وعند وجود أكثر من مسودة أو وكيل مراجعة) ---
+    critiques = []
+    if MODE == "council":
+        critics = [n for n in ["NVIDIA NIM", "Groq (Llama 3.3)", "Gemini (2.5 Flash)"] if n in agents][:3]
+        combined_preview = ""
+        for idx, (b_name, code) in enumerate(drafts.items(), 1):
+            combined_preview += f"\n--- DRAFT {idx} by {b_name} ---\n{code[:6000]}\n"
+
+        critique_sys = (
+            "You are a senior code & UX reviewer. Review the provided HTML app drafts for the user's request. "
+            "List concisely: 1) JS bugs or broken buttons, 2) UI/Responsive flaws, 3) Best parts to keep from each draft. Max 150 words."
+        )
+
+        def run_critic(name):
+            return name, agents[name]["fn"](critique_sys, f"Request: {PROMPT}\n{combined_preview}")
+
+        with ThreadPoolExecutor(max_workers=max(1, len(critics))) as ex:
+            futures = {ex.submit(run_critic, c): c for c in critics}
+            for f in as_completed(futures):
+                c_name = futures[f]
+                try:
+                    _, review = f.result()
+                    critiques.append(f"[{c_name}]:\n{review}")
+                except Exception as e:
+                    notify(f"⚠️ الناقد [{c_name}] تعثر ({e}) — تم التجاوز.")
+
+        notify(f"⚔️ انتهت جولة النقد المتبادل ({len(critiques)} تقارير مراجعة).")
+
+    # --- الجولة 3: الحَكَم والدمج النهائي ---
+    final_html = ""
+    judge_order = [n for n in ["SambaNova", "Gemini (2.5 Flash)", "Groq (Llama 3.3)", "OpenRouter (Qwen Coder)", "NVIDIA NIM", "Cloudflare AI"] if n in agents]
+
+    if len(drafts) == 1 and not critiques:
+        final_html = next(iter(drafts.values()))
+        judge_used = next(iter(drafts.keys()))
+    else:
+        synth_sys = (
+            "You are the Lead Architect & Final Judge. Combine the best UI, cleanest code, and working features from all drafts, "
+            "and fix every single bug mentioned in the critiques. Output ONLY the final complete single-file HTML starting with <!DOCTYPE html> and ending with </html>."
+        )
+        synth_user = f"User Request: {PROMPT}\n\n"
+        for b_name, code in drafts.items():
+            synth_user += f"=== DRAFT ({b_name}) ===\n{code[:7000]}\n\n"
+        if critiques:
+            synth_user += "=== CRITIQUES ===\n" + "\n\n".join(critiques)
+
+        judge_used = "Fallback Best Draft"
+        for j_name in judge_order:
+            try:
+                raw_final = agents[j_name]["fn"](synth_sys, synth_user)
+                candidate = extract_html(raw_final)
+                if len(candidate) >= 400 and "</html>" in candidate.lower():
+                    final_html = candidate
+                    judge_used = j_name
+                    notify(f"⚖️ الحَكَم [{j_name}] أتمّ الدمج النهائي بنجاح.")
+                    break
+            except Exception as e:
+                notify(f"⚠️ الحَكَم [{j_name}] فشل ({e}) — جاري التحويل للحَكَم البديل...")
+
+        if not final_html:
+            # اختيار أطول مسودة ناجحة كشبكة أمان
+            judge_used, final_html = max(drafts.items(), key=lambda kv: len(kv[1]))
+            notify(f"🛡️ تم اعتماد أفضل مسودة ناجحة من [{judge_used}] كنسخة نهائية.")
+
+    # --- الفحص البرمجي المحلي وحفظ الملفات ---
+    issues = static_validate(final_html)
+    with open("index.html", "w", encoding="utf-8") as f:
+        f.write(final_html)
+
+    readme = (
+        f"# Multi-Agent AI Council Build\n\n"
+        f"- **Prompt:** {PROMPT}\n"
+        f"- **Mode:** `{MODE}`\n"
+        f"- **Successful Builders:** {', '.join(drafts.keys())}\n"
+        f"- **Critics:** {len(critiques)}\n"
+        f"- **Final Judge:** {judge_used}\n"
+        f"- **Static Check:** {'Passed' if not issues else '; '.join(issues)}\n"
     )
+    with open("README.md", "w", encoding="utf-8") as f:
+        f.write(readme)
 
-    # 3. المبرمج الرئيسي (Gemini)
-    send_telegram("💻 [3/5] المبرمج الرئيسي (Gemini) يبني الكود الكامل...")
-    code_sys = 'أنت مبرمج واجهات محترف (Lead Developer). اكتب الكود الكامل والجاهز للتشغيل (HTML, CSS, JS) مطبّقاً متطلبات المنتج وتصميم الواجهات بدقة. أرجع النتيجة بصيغة JSON فقط بهذا الشكل: {"files": [{"name": "index.html", "content": "..."}, {"name": "style.css", "content": "..."}, {"name": "app.js", "content": "..."}]}'
-    code_in = f"الطلب: {USER_PROMPT}\n\nمتطلبات المنتج:\n{pm_specs}\n\nالتصميم:\n{design_specs}"
-    raw_code, _ = run_agent(
-        lambda: call_gemini(code_sys, code_in, json_mode=True),
-        lambda: call_groq(code_sys, code_in, json_mode=True),
-        "Gemini",
-    )
-
-    # 4. وكيل الفحص والأمان (Qwen عبر Groq)
-    send_telegram("🛡️ [4/5] وكيل الفحص والأمان (Qwen/Groq) يراجع الكود ويصلح الأخطاء...")
-    qa_sys = 'أنت مهندس جودة وأمان (QA & Security Reviewer). راجع الملفات التالية، أصلح أي أخطاء برمجية أو ثغرات، وتأكد من ربط HTML بـ CSS وJS بشكل سليم وتجاوب التصميم مع الهاتف. أرجع النتيجة بصيغة JSON فقط بنفس الهيكل: {"files": [{"name": "...", "content": "..."}]}'
-    reviewed_raw, _ = run_agent(
-        lambda: call_groq(qa_sys, raw_code, json_mode=True),
-        lambda: call_gemini(qa_sys, raw_code, json_mode=True),
-        "Groq/Qwen",
-    )
-
-    try:
-        files_data = extract_json(reviewed_raw)["files"]
-    except Exception:
-        files_data = extract_json(raw_code)["files"]
-
-    # 5. وكيل التسويق والتوثيق (Mistral/Llama عبر OpenRouter)
-    send_telegram("📢 [5/5] وكيل التسويق (Llama/Mistral) يجهّز التوثيق وملخص الإطلاق...")
-    mkt_sys = "أنت خبير تسويق وتوثيق برمجي (Growth & Docs). اكتب ملخصاً احترافياً ومختصراً بالعربية (في 4 أسطر كحد أقصى) يشرح قيمة التطبيق وأفضل طريقة لعرضه أو تطويره لاحقاً."
-    mkt_in = f"الطلب: {USER_PROMPT}\n\nالمتطلبات:\n{pm_specs}"
-    marketing_summary, _ = run_agent(
-        lambda: call_openrouter("meta-llama/llama-3.3-70b-instruct:free", mkt_sys, mkt_in),
-        lambda: call_gemini(mkt_sys, mkt_in),
-        "Llama/OpenRouter",
-    )
-
-    folder_name = "builds/app_" + datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-    os.makedirs(folder_name, exist_ok=True)
-
-    saved_names = []
-    for f in files_data:
-        path = os.path.join(folder_name, f["name"])
-        with open(path, "w", encoding="utf-8") as fp:
-            fp.write(f["content"])
-        saved_names.append(f["name"])
-
-    readme_path = os.path.join(folder_name, "README.md")
-    with open(readme_path, "w", encoding="utf-8") as fp:
-        fp.write(f"# {USER_PROMPT}\n\n## ملخص المشروع\n{marketing_summary}\n\n## المتطلبات\n{pm_specs}\n\n## التصميم\n{design_specs}\n")
-    saved_names.append("README.md")
-
-    owner, repo = GITHUB_REPO.split("/")
-    repo_url = f"https://github.com/{GITHUB_REPO}/tree/main/{folder_name}"
-    live_url = f"https://{owner}.github.io/{repo}/{folder_name}/"
-
-    send_telegram(
-        f"✅ أنجز فريق الـ 5 وكلاء الهجين التطبيق بنجاح!\n\n"
-        f"📢 ملاحظة وكيل التسويق:\n{marketing_summary}\n\n"
-        f"📁 الملفات: {', '.join(saved_names)}\n"
-        f"🌐 الرابط الحي (يجهز خلال 30 ثانية):\n{live_url}\n\n"
-        f"💻 الكود على GitHub:\n{repo_url}"
+    status_note = "✅ الفحص البرمجي سليم." if not issues else f"⚠️ ملاحظات فحص: {', '.join(issues)}"
+    notify(
+        f"🎉 اكتمل البناء وجاري النشر على GitHub Pages!\n"
+        f"⚖️ الحَكَم: {judge_used}\n"
+        f"{status_note}\n"
+        f"🔗 الرابط (خلال دقيقة): https://haithem-feb.github.io/haithem-agents/"
     )
 
 
