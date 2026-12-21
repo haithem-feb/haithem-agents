@@ -4,22 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       prompt:
-        description: "App or Project Description"
-        required: true
-        type: string
+        description: "Project prompt"
+        required: false
+        default: "Build a modern multi-file task manager web app with dark mode"
       mode:
         description: "council or fast"
         required: false
         default: "council"
-        type: choice
-        options:
-          - council
-          - fast
       chat_id:
-        description: "Telegram Chat ID"
+        description: "Telegram chat id"
         required: false
         default: ""
-        type: string
 
 permissions:
   contents: write
@@ -43,13 +38,13 @@ jobs:
 
       - name: Run Multi-File AI Council
         env:
-          APP_PROMPT: ${{ github.event.inputs.prompt }}
-          BUILD_MODE: ${{ github.event.inputs.mode }}
-          TELEGRAM_CHAT_ID: ${{ github.event.inputs.chat_id }}
+          APP_PROMPT: ${{ inputs.prompt || 'Build a modern multi-file task manager web app with dark mode' }}
+          BUILD_MODE: ${{ inputs.mode || 'council' }}
+          TELEGRAM_CHAT_ID: ${{ inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SAMBANOVA_API_KEY: ${{ secrets.SAMBANOVA_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -58,33 +53,63 @@ jobs:
 
       - name: Commit and Push Multi-File Project
         run: |
-          git config user.name "Haithem AI Council"
-          git config user.email "actions@github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
           git add projects/
-          git diff --staged --quiet || git commit -m "AI Council multi-file project build"
-          git push
+          if ! git diff --cached --quiet; then
+            git commit -m "Build multi-file project via AI Council"
+            git push
+          else
+            echo "No new changes in projects/ to commit."
+          fi
 
       - name: Deploy Project to Vercel & Notify Telegram
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ github.event.inputs.chat_id }}
+          TELEGRAM_CHAT_ID: ${{ inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
         run: |
-          if [ -z "$VERCEL_TOKEN" ]; then
-            echo "VERCEL_TOKEN is not set; skipping Vercel deploy."
+          LATEST_DIR=$(ls -dt projects/*/ 2>/dev/null | head -n 1 || true)
+          if [ -z "$LATEST_DIR" ]; then
+            echo "No project directory found under projects/."
             exit 0
           fi
-          PROJECT_DIR=$(ls -td projects/*/ 2>/dev/null | head -n 1 | sed 's:/*$::')
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "No project directory found to deploy."
+
+          LATEST_CLEAN="${LATEST_DIR%/}"
+
+          if [ ! -f "${LATEST_CLEAN}/index.html" ] && [ ! -f "${LATEST_CLEAN}/public/index.html" ] && [ ! -f "${LATEST_CLEAN}/vercel.json" ]; then
+            echo "Skipping Vercel web deploy: no index.html, public/index.html, or vercel.json in ${LATEST_CLEAN}"
+            if [ -n "${TELEGRAM_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
+              curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+                -d chat_id="${TELEGRAM_CHAT_ID}" \
+                --data-urlencode "text=ℹ️ تم حفظ المشروع (${LATEST_CLEAN}) في GitHub بدون واجهة ويب جاهزة، لذلك تم تخطي نشر Vercel لتجنب 404." >/dev/null
+            fi
             exit 0
           fi
-          echo "Deploying $PROJECT_DIR to Vercel..."
-          VERCEL_URL=$(npx --yes vercel deploy "$PROJECT_DIR" --prod --yes --token "$VERCEL_TOKEN" | grep -Eo 'https://[a-zA-Z0-9._-]+\.vercel\.app' | tail -n 1)
-          if [ -n "$VERCEL_URL" ] && [ -n "$TELEGRAM_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+
+          if [ -z "${VERCEL_TOKEN:-}" ]; then
+            echo "VERCEL_TOKEN is missing; skipping Vercel deploy."
+            if [ -n "${TELEGRAM_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
+              curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+                -d chat_id="${TELEGRAM_CHAT_ID}" \
+                --data-urlencode "text=⚠️ تم حفظ المشروع (${LATEST_CLEAN}) في GitHub لكن VERCEL_TOKEN غير مضبوط، فتم تخطي النشر على Vercel." >/dev/null
+            fi
+            exit 0
+          fi
+
+          DEPLOY_OUTPUT=$(npx --yes vercel deploy "${LATEST_CLEAN}" --prod --yes --token="$VERCEL_TOKEN" 2>&1)
+          echo "$DEPLOY_OUTPUT"
+          DEPLOY_URL=$(echo "$DEPLOY_OUTPUT" | grep -Eo 'https://[a-zA-Z0-9._-]+\.vercel\.app' | tail -n 1 || true)
+
+          if [ -z "$DEPLOY_URL" ]; then
+            DEPLOY_URL=$(echo "$DEPLOY_OUTPUT" | tail -n 1)
+          fi
+
+          echo "Deployed to: $DEPLOY_URL"
+          if [ -n "${TELEGRAM_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
-              -H "Content-Type: application/json" \
-              -d "{\"chat_id\":\"${TELEGRAM_CHAT_ID}\",\"text\":\"🚀 تم نشر المشروع أونلاين تلقائياً على Vercel!\n📂 المجلد: ${PROJECT_DIR}\n🌐 الرابط المباشر: ${VERCEL_URL}\"}"
-          else
-            echo "Vercel URL not captured or Telegram chat_id missing."
+              -d chat_id="${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=🚀 تم نشر المشروع أونلاين تلقائياً على Vercel!
+📁 المجلد: ${LATEST_CLEAN}
+🌐 الرابط المباشر: ${DEPLOY_URL}" >/dev/null
           fi
