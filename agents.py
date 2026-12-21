@@ -28,6 +28,8 @@ HEADERS_BASE = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
 }
 
+BLOCKED_PREFIXES = (".github/", ".git/", "node_modules/", ".vercel/")
+
 
 # ================= إشعارات تيليغرام =================
 def notify(text: str):
@@ -227,14 +229,26 @@ def parse_multifile_output(text: str) -> tuple[str, dict]:
         fence = re.match(r"^```[a-zA-Z0-9_-]*\n(.*?)```$", content, flags=re.DOTALL)
         if fence:
             content = fence.group(1).strip()
-        if rel_path and ".." not in rel_path.split("/") and content:
-            files[rel_path] = content
+        if not rel_path or ".." in rel_path.split("/") or not content:
+            continue
+        if rel_path.startswith(BLOCKED_PREFIXES):
+            continue
+        files[rel_path] = content
 
     # شبكة أمان: إذا أرجع النموذج HTML عادياً دون وسوم FILE
     if not files and "<html" in text.lower():
         html_match = re.search(r"<!DOCTYPE html>.*?</html>", text, flags=re.IGNORECASE | re.DOTALL)
         if html_match:
             files["index.html"] = html_match.group(0).strip()
+
+    # ضمان وجود صفحة دخول أساسية إذا لم يُنتج النموذج أي ملف ويب/خادم معروف
+    entry_files = {"index.html", "index.htm", "package.json", "requirements.txt", "main.py", "app.py"}
+    if files and not (set(files.keys()) & entry_files):
+        file_list_html = "\n".join(f"<li><code>{k}</code></li>" for k in sorted(files.keys()))
+        files["index.html"] = (
+            "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+            f"<title>{slug}</title></head><body><h1>{slug}</h1><ul>{file_list_html}</ul></body></html>"
+        )
 
     return slug, files
 
@@ -278,7 +292,8 @@ def main():
         "=== FILE: css/style.css ===\n"
         "<code here>\n"
         "=== END FILE ===\n"
-        "Ensure all relative paths, imports, and IDs match across files."
+        "Ensure all relative paths, imports, and IDs match across files. "
+        "Never output files under .github/, .git/, .vercel/, or node_modules/. For web/demo requests, always include a root index.html."
     )
 
     drafts = {}
@@ -303,7 +318,7 @@ def main():
             except Exception as e:
                 notify(f"⚠️ [{name}] فشل ({e}) — تم استبعاده والبقية مستمرون.")
 
-    # شبكة أمان: إذا فشل البناة المختارون في وضع Fast، جرّب بقية الوكلاء المتاحين
+    # شبكة أمان: إذا فشل البناة المختارون، جرّب بقية الوكلاء المتاحين
     if not drafts and len(builder_names) < len(all_names):
         backup_builders = [n for n in all_names if n not in builder_names]
         notify(f"🔄 جاري التحويل التلقائي للوكلاء الاحتياطيين ({len(backup_builders)})...")
