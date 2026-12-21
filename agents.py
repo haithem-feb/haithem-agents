@@ -77,11 +77,15 @@ def main():
             fp.write(f["content"])
         saved_names.append(f["name"])
 
+    owner, repo = GITHUB_REPO.split("/")
     repo_url = f"https://github.com/{GITHUB_REPO}/tree/main/{folder_name}"
+    live_url = f"https://{owner}.github.io/{repo}/{folder_name}/"
+
     send_telegram(
         f"✅ اكتمل بناء التطبيق بنجاح!\n\n"
         f"📁 الملفات: {', '.join(saved_names)}\n"
-        f"🔗 الرابط على GitHub:\n{repo_url}"
+        f"🌐 الرابط الحي (يجهز خلال 30 ثانية):\n{live_url}\n\n"
+        f"💻 الكود على GitHub:\n{repo_url}"
     )
 
 if __name__ == "__main__":
