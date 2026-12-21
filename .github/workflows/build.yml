@@ -80,9 +80,10 @@ jobs:
           if [ ! -f "${LATEST_CLEAN}/index.html" ] && [ ! -f "${LATEST_CLEAN}/public/index.html" ] && [ ! -f "${LATEST_CLEAN}/vercel.json" ]; then
             echo "Skipping Vercel web deploy: no index.html, public/index.html, or vercel.json in ${LATEST_CLEAN}"
             if [ -n "${TELEGRAM_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
+              MSG=$(printf 'تم حفظ المشروع (%s) في GitHub بدون واجهة ويب جاهزة، لذلك تم تخطي نشر Vercel لتجنب 404.' "$LATEST_CLEAN")
               curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
                 -d chat_id="${TELEGRAM_CHAT_ID}" \
-                --data-urlencode "text=ℹ️ تم حفظ المشروع (${LATEST_CLEAN}) في GitHub بدون واجهة ويب جاهزة، لذلك تم تخطي نشر Vercel لتجنب 404." >/dev/null
+                --data-urlencode "text=${MSG}" >/dev/null
             fi
             exit 0
           fi
@@ -90,9 +91,10 @@ jobs:
           if [ -z "${VERCEL_TOKEN:-}" ]; then
             echo "VERCEL_TOKEN is missing; skipping Vercel deploy."
             if [ -n "${TELEGRAM_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
+              MSG=$(printf 'تم حفظ المشروع (%s) في GitHub لكن VERCEL_TOKEN غير مضبوط، فتم تخطي النشر على Vercel.' "$LATEST_CLEAN")
               curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
                 -d chat_id="${TELEGRAM_CHAT_ID}" \
-                --data-urlencode "text=⚠️ تم حفظ المشروع (${LATEST_CLEAN}) في GitHub لكن VERCEL_TOKEN غير مضبوط، فتم تخطي النشر على Vercel." >/dev/null
+                --data-urlencode "text=${MSG}" >/dev/null
             fi
             exit 0
           fi
@@ -107,9 +109,8 @@ jobs:
 
           echo "Deployed to: $DEPLOY_URL"
           if [ -n "${TELEGRAM_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ]; then
+            MSG=$(printf 'تم نشر المشروع أونلاين تلقائياً على Vercel!\nالمجلد: %s\nالرابط المباشر: %s' "$LATEST_CLEAN" "$DEPLOY_URL")
             curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
               -d chat_id="${TELEGRAM_CHAT_ID}" \
-              --data-urlencode "text=🚀 تم نشر المشروع أونلاين تلقائياً على Vercel!
-📁 المجلد: ${LATEST_CLEAN}
-🌐 الرابط المباشر: ${DEPLOY_URL}" >/dev/null
+              --data-urlencode "text=${MSG}" >/dev/null
           fi
