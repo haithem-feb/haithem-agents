@@ -1,0 +1,37 @@
+name: Multi-Agent Cloud Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "App idea or task"
+        required: true
+      chat_id:
+        description: "Telegram Chat ID"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Run Multi-Agent Team
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT_ID: ${{ github.event.inputs.chat_id }}
+          USER_PROMPT: ${{ github.event.inputs.prompt }}
+        run: python3 agents.py
+
+      - name: Save Generated App to GitHub
+        run: |
+          git config user.name "Haithem AI Agents"
+          git config user.email "agents@haithem.local"
+          git add builds/
+          git commit -m "New app built by AI agents" || exit 0
+          git push
