@@ -1,0 +1,56 @@
+name: ping-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Build mode"
+        required: true
+        default: "fast"
+        type: choice
+        options:
+          - fast
+          - full
+
+env:
+  NODE_VERSION: "20"
+
+jobs:
+  ping:
+    name: "ping (${{ github.event.inputs.mode || 'fast' }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+
+      - name: Install
+        run: npm install
+
+      - name: Ping (fast)
+        if: github.event.inputs.mode == 'fast' || github.event.inputs.mode == ''
+        run: |
+          echo "🏓 ping-test: fast mode"
+          node -e "console.log('pong', process.version)"
+          npm run ping --silent
+
+      - name: Ping (full)
+        if: github.event.inputs.mode == 'full'
+        run: |
+          echo "🏓 ping-test: full mode"
+          npm test --silent
+          npm run ping --silent
+
+      - name: Report run id
+        run: |
+          echo "GITHUB_RUN_ID=${GITHUB_RUN_ID}"
+          echo "GITHUB_RUN_ATTEMPT=${GITHUB_RUN_ATTEMPT}"
+          echo "GITHUB_RUN_NUMBER=${GITHUB_RUN_NUMBER}"
+          echo "GITHUB_SHA=${GITHUB_SHA}"
+          echo "GITHUB_REF=${GITHUB_REF}"
