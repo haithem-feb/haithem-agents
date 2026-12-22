@@ -40,7 +40,7 @@ WHATSAPP_LINK = os.getenv("WHATSAPP_LINK", "").strip() or "الرابط في ا�
 ZERNIO_BASE_URL = "https://zernio.com/api/v1"
 ZERNIO_API_KEY = os.getenv("ZERNIO_API_KEY", "").strip()
 ZERNIO_ACCOUNT_ID = os.getenv("ZERNIO_ACCOUNT_ID", "").strip()
-TIKTOK_PUBLISH_MODE = os.getenv("TIKTOK_PUBLISH_MODE", "direct").strip() or "direct"  # direct | draft
+TIKTOK_PUBLISH_MODE = os.getenv("TIKTOK_PUBLISH_MODE", "direct").strip() or "direct"
 
 BARIDIMOB_RIP = "00799999002910315844"
 OUTPUT_ROOT = Path("pptx_studio")
@@ -95,6 +95,14 @@ THEMES = [
 
 TRANSITIONS = ["push", "cover", "fade", "wipe"]
 XFADE_LIST = ["slideleft", "smoothleft", "wipeleft", "fade"]
+
+# حركات دخول متنوعة في PowerPoint (presetID + filter/subtype)
+ANIM_PRESETS = [
+    {"preset_id": "10", "filter": "fade", "subtype": "0", "dur": "450"},         # Fade
+    {"preset_id": "2",  "filter": "",     "subtype": "4", "dur": "500"},         # Fly-in from bottom
+    {"preset_id": "1",  "filter": "",     "subtype": "8", "dur": "480"},         # Appear / subtle zoom
+    {"preset_id": "23", "filter": "",     "subtype": "1", "dur": "520"},         # Wipe
+]
 
 
 def now_iso() -> str:
@@ -438,30 +446,44 @@ Generate exactly {content_slides_count} content slides. NEVER repeat the same la
     return plan
 
 
-# ================= الوكيل 2: Modern PPTX Designer + Animations =================
-def add_slide_transition(slide, transition_name: str):
+# ================= الوكيل 2: Modern PPTX Designer + Morph & Animations =================
+def add_slide_transition(slide, transition_name: str, use_morph: bool = False):
+    if use_morph:
+        p14_ns = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+        xml = (
+            f'<p:transition {nsdecls("p")} xmlns:p14="{p14_ns}" spd="med">'
+            f'<p14:morph option="byObject"/>'
+            f'</p:transition>'
+        )
+        slide._element.append(parse_xml(xml))
+        return
     xml = f'<p:transition {nsdecls("p")} spd="med"><p:{transition_name}/></p:transition>'
     slide._element.append(parse_xml(xml))
 
 
-def add_entrance_animations(slide, shape_ids: list[int]):
+def add_entrance_animations(slide, shape_ids: list[int], preset_idx: int = 0):
     if not shape_ids:
         return
+    preset = ANIM_PRESETS[preset_idx % len(ANIM_PRESETS)]
     par_blocks = []
     cid = 3
     for i, spid in enumerate(shape_ids[:10]):
         node_type = "withEffect" if i == 0 else "afterEffect"
-        delay = 0 if i == 0 else 150
+        delay = 0 if i == 0 else 160
+        anim_tag = (
+            f'<p:animEffect transition="in" filter="{preset["filter"]}"><p:cBhvr><p:cTn id="{cid+4}" dur="{preset["dur"]}"/>'
+            f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect>'
+            if preset["filter"] else ""
+        )
         par_blocks.append(
             f'<p:par><p:cTn id="{cid}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst>'
             f'<p:childTnLst><p:par><p:cTn id="{cid+1}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst>'
-            f'<p:childTnLst><p:par><p:cTn id="{cid+2}" presetID="10" presetClass="entr" presetSubtype="0" fill="hold" nodeType="{node_type}">'
+            f'<p:childTnLst><p:par><p:cTn id="{cid+2}" presetID="{preset["preset_id"]}" presetClass="entr" presetSubtype="{preset["subtype"]}" fill="hold" nodeType="{node_type}">'
             f'<p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
             f'<p:set><p:cBhvr><p:cTn id="{cid+3}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
             f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>'
             f'<p:to><p:strVal val="visible"/></p:to></p:set>'
-            f'<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="{cid+4}" dur="450"/>'
-            f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect>'
+            f'{anim_tag}'
             f'</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>'
         )
         cid += 5
@@ -492,7 +514,13 @@ def fit_pt(text: str, base: int, max_c: int) -> int:
     return base
 
 
-def add_rounded_card(slide, x, y, w, h, fill_rgb, border_rgb=None):
+def add_rounded_card(slide, x, y, w, h, fill_rgb, border_rgb=None, shadow_rgb=None):
+    if shadow_rgb:
+        sh = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x + Inches(0.08), y + Inches(0.1), w, h)
+        sh.adjustments[0] = 0.08
+        sh.fill.solid()
+        sh.fill.fore_color.rgb = shadow_rgb
+        sh.line.fill.background()
     shp = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, w, h)
     shp.adjustments[0] = 0.08
     shp.fill.solid()
@@ -505,8 +533,14 @@ def add_rounded_card(slide, x, y, w, h, fill_rgb, border_rgb=None):
     return shp
 
 
-def add_framed_picture(slide, img_path: Path, x, y, w, h, card_rgb, acc_rgb):
-    frame = add_rounded_card(slide, x - Inches(0.1), y - Inches(0.1), w + Inches(0.2), h + Inches(0.2), card_rgb, acc_rgb)
+def add_framed_picture(slide, img_path: Path, x, y, w, h, card_rgb, acc_rgb, shape_type=MSO_SHAPE.ROUNDED_RECTANGLE):
+    frame = slide.shapes.add_shape(shape_type, x - Inches(0.12), y - Inches(0.12), w + Inches(0.24), h + Inches(0.24))
+    if shape_type == MSO_SHAPE.ROUNDED_RECTANGLE:
+        frame.adjustments[0] = 0.1
+    frame.fill.solid()
+    frame.fill.fore_color.rgb = card_rgb
+    frame.line.color.rgb = acc_rgb
+    frame.line.width = Pt(1.5)
     pic = slide.shapes.add_picture(str(img_path), x, y, width=w, height=h)
     return [frame.shape_id, pic.shape_id]
 
@@ -523,6 +557,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     acc_rgb = RGBColor(*theme["accent"])
     txt_rgb = RGBColor(*theme["text"])
     mut_rgb = RGBColor(*theme["muted"])
+    shadow_rgb = RGBColor(max(0, theme["bg"][0] - 8), max(0, theme["bg"][1] - 8), max(0, theme["bg"][2] - 8))
     is_rtl = plan.get("language", "").lower().startswith("ar")
     font_name = "Tajawal" if is_rtl else "DejaVu Sans"
     trans = random.choice(TRANSITIONS)
@@ -531,7 +566,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     s0 = prs.slides.add_slide(blank)
     s0.background.fill.solid()
     s0.background.fill.fore_color.rgb = bg_rgb
-    add_slide_transition(s0, trans)
+    add_slide_transition(s0, trans, use_morph=False)
     anim_ids = []
 
     bar_x = Inches(13.05) if is_rtl else Inches(0)
@@ -578,7 +613,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     p2.space_before = Pt(16)
     set_rtl(p2, is_rtl)
     anim_ids.append(tb.shape_id)
-    add_entrance_animations(s0, anim_ids)
+    add_entrance_animations(s0, anim_ids, preset_idx=2)
 
     # 2) شرائح المحتوى
     img_budget = 2
@@ -587,7 +622,8 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         slide = prs.slides.add_slide(blank)
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = bg_rgb
-        add_slide_transition(slide, trans)
+        # Morph على الشريحة الأولى بعد الغلاف لإحساس سينمائي متصل
+        add_slide_transition(slide, trans, use_morph=(idx == 2))
         s_anim = []
 
         num_x = Inches(11.8) if is_rtl else Inches(0.8)
@@ -624,7 +660,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         if layout == "bento_grid" and len(cards) >= 3:
             hero_x = Inches(7.1) if is_rtl else Inches(0.8)
             side_x = Inches(0.8) if is_rtl else Inches(6.55)
-            hc = add_rounded_card(slide, hero_x, Inches(1.65), Inches(5.45), Inches(5.05), card_rgb, acc_rgb)
+            hc = add_rounded_card(slide, hero_x, Inches(1.65), Inches(5.45), Inches(5.05), card_rgb, acc_rgb, shadow_rgb)
             ht = slide.shapes.add_textbox(hero_x + Inches(0.4), Inches(2.15), Inches(4.65), Inches(4.1))
             htf = ht.text_frame
             htf.word_wrap = True
@@ -654,7 +690,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
 
             for j, item in enumerate(cards[1:3]):
                 cy = Inches(1.65 + j * 2.68)
-                sc = add_rounded_card(slide, side_x, cy, Inches(5.98), Inches(2.38), card_rgb)
+                sc = add_rounded_card(slide, side_x, cy, Inches(5.98), Inches(2.38), card_rgb, shadow_rgb=shadow_rgb)
                 st = slide.shapes.add_textbox(side_x + Inches(0.35), cy + Inches(0.28), Inches(5.28), Inches(1.85))
                 stf = st.text_frame
                 stf.word_wrap = True
@@ -676,7 +712,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             rendered = True
 
         elif layout == "big_quote" and sl.get("quote") and sl["quote"].get("text"):
-            qc = add_rounded_card(slide, Inches(1.2), Inches(1.85), Inches(10.93), Inches(4.5), card_rgb, acc_rgb)
+            qc = add_rounded_card(slide, Inches(1.2), Inches(1.85), Inches(10.93), Inches(4.5), card_rgb, acc_rgb, shadow_rgb)
             qtb = slide.shapes.add_textbox(Inches(1.7), Inches(2.15), Inches(9.93), Inches(3.9))
             qtf = qtb.text_frame
             qtf.word_wrap = True
@@ -746,7 +782,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         elif layout == "kpi_cards" and sl.get("kpis"):
             for k_i, kpi in enumerate(sl["kpis"][:3]):
                 cx = Inches(0.8 + k_i * 4.05)
-                card = add_rounded_card(slide, cx, Inches(1.85), Inches(3.65), Inches(4.4), card_rgb, acc_rgb)
+                card = add_rounded_card(slide, cx, Inches(1.85), Inches(3.65), Inches(4.4), card_rgb, acc_rgb, shadow_rgb)
                 top_strip = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, cx + Inches(0.4), Inches(2.15), Inches(2.85), Inches(0.08))
                 top_strip.fill.solid()
                 top_strip.fill.fore_color.rgb = acc_rgb
@@ -758,7 +794,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 vp = ktf.paragraphs[0]
                 vp.text = str(kpi.get("value", ""))[:12]
                 vp.font.name = "DejaVu Sans"
-                vp.font.size = Pt(46)
+                vp.font.size = Pt(44)
                 vp.font.bold = True
                 vp.font.color.rgb = acc_rgb
                 vp.alignment = PP_ALIGN.CENTER
@@ -794,7 +830,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 dp.font.color.rgb = bg_rgb
                 dp.alignment = PP_ALIGN.CENTER
 
-                c = add_rounded_card(slide, cx, Inches(3.25), Inches(3.65), Inches(3.2), card_rgb)
+                c = add_rounded_card(slide, cx, Inches(3.25), Inches(3.65), Inches(3.2), card_rgb, shadow_rgb=shadow_rgb)
                 ctb = slide.shapes.add_textbox(cx + Inches(0.25), Inches(3.5), Inches(3.15), Inches(2.7))
                 ctf = ctb.text_frame
                 ctf.word_wrap = True
@@ -820,7 +856,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             cols = [sl["right_col"], sl["left_col"]] if is_rtl else [sl["left_col"], sl["right_col"]]
             for c_i, col in enumerate(cols):
                 cx = Inches(0.8 + c_i * 6.05)
-                c = add_rounded_card(slide, cx, Inches(1.65), Inches(5.65), Inches(5.0), card_rgb, acc_rgb if c_i == 0 else None)
+                c = add_rounded_card(slide, cx, Inches(1.65), Inches(5.65), Inches(5.0), card_rgb, acc_rgb if c_i == 0 else None, shadow_rgb)
                 ctb = slide.shapes.add_textbox(cx + Inches(0.35), Inches(1.95), Inches(4.95), Inches(4.4))
                 ctf = ctb.text_frame
                 ctf.word_wrap = True
@@ -847,7 +883,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             if chart_img and chart_img.exists():
                 pic = slide.shapes.add_picture(str(chart_img), Inches(0.8), Inches(1.65), width=Inches(7.0), height=Inches(4.8))
                 s_anim.append(pic.shape_id)
-                c = add_rounded_card(slide, Inches(8.05), Inches(1.65), Inches(4.48), Inches(4.8), card_rgb)
+                c = add_rounded_card(slide, Inches(8.05), Inches(1.65), Inches(4.48), Inches(4.8), card_rgb, shadow_rgb=shadow_rgb)
                 btb = slide.shapes.add_textbox(Inches(8.3), Inches(2.0), Inches(4.0), Inches(4.2))
                 s_anim.append(c.shape_id)
             else:
@@ -874,7 +910,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 s_anim.extend(add_framed_picture(slide, sl_img, img_x, Inches(1.75), Inches(4.85), Inches(4.85), card_rgb, acc_rgb))
                 for b_i, b in enumerate(bullets[:3]):
                     cy = Inches(1.75 + b_i * 1.65)
-                    c = add_rounded_card(slide, txt_x, cy, Inches(6.3), Inches(1.38), card_rgb)
+                    c = add_rounded_card(slide, txt_x, cy, Inches(6.3), Inches(1.38), card_rgb, shadow_rgb=shadow_rgb)
                     btb = slide.shapes.add_textbox(txt_x + Inches(0.3), cy + Inches(0.22), Inches(5.7), Inches(1.0))
                     btf = btb.text_frame
                     btf.word_wrap = True
@@ -890,7 +926,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         if not rendered:
             for i, item in enumerate(cards[:3]):
                 cx = Inches(0.8 + i * 4.05)
-                c = add_rounded_card(slide, cx, Inches(1.75), Inches(3.65), Inches(4.75), card_rgb)
+                c = add_rounded_card(slide, cx, Inches(1.75), Inches(3.65), Inches(4.75), card_rgb, shadow_rgb=shadow_rgb)
                 badge_x = cx + Inches(2.75) if is_rtl else cx + Inches(0.3)
                 dot = slide.shapes.add_shape(MSO_SHAPE.OVAL, badge_x, Inches(2.05), Inches(0.6), Inches(0.6))
                 dot.fill.solid()
@@ -924,13 +960,13 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 set_rtl(p2, is_rtl)
                 s_anim.extend([c.shape_id, ctb.shape_id])
 
-        add_entrance_animations(slide, s_anim)
+        add_entrance_animations(slide, s_anim, preset_idx=idx)
 
     # 3) شريحة المراجع
     ref_slide = prs.slides.add_slide(blank)
     ref_slide.background.fill.solid()
     ref_slide.background.fill.fore_color.rgb = bg_rgb
-    add_slide_transition(ref_slide, trans)
+    add_slide_transition(ref_slide, trans, use_morph=False)
 
     rtb = ref_slide.shapes.add_textbox(Inches(0.8), Inches(0.6), Inches(11.7), Inches(0.8))
     rp = rtb.text_frame.paragraphs[0]
@@ -941,7 +977,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     rp.font.color.rgb = acc_rgb
     set_rtl(rp, is_rtl)
 
-    rcard = add_rounded_card(ref_slide, Inches(0.8), Inches(1.6), Inches(11.7), Inches(5.1), card_rgb)
+    rcard = add_rounded_card(ref_slide, Inches(0.8), Inches(1.6), Inches(11.7), Inches(5.1), card_rgb, shadow_rgb=shadow_rgb)
     rlist = ref_slide.shapes.add_textbox(Inches(1.1), Inches(1.9), Inches(11.1), Inches(4.5))
     rtf = rlist.text_frame
     rtf.word_wrap = True
@@ -963,12 +999,12 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             pu.font.color.rgb = acc_rgb
             pu.space_after = Pt(6)
 
-    add_entrance_animations(ref_slide, [rcard.shape_id, rlist.shape_id])
+    add_entrance_animations(ref_slide, [rcard.shape_id, rlist.shape_id], preset_idx=0)
     prs.save(str(out_pptx))
     return out_pptx
 
 
-# ================= الوكيل 3: Video Producer (عرض نظيف بدون نصوص + موسيقى تلقائية) =================
+# ================= الوكيل 3: Video Producer (عرض نظيف بدون نصوص + موسيقى تلقائية + zoompan) =================
 def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_slides: int, theme: dict, out_path: Path):
     canvas = Image.new("RGB", (1080, 1920), theme["bg"])
     draw = ImageDraw.Draw(canvas)
@@ -1016,6 +1052,23 @@ def fetch_auto_music(query: str, work_dir: Path) -> Path | None:
             return out_mp3
     except Exception as e:
         print(f"[AUTO_MUSIC_WARN] {e}")
+
+    # حل احتياطي أخير: توليد إيقاع ناعم عبر ffmpeg حتى لا يخرج الفيديو صامتاً
+    fallback_mp3 = work_dir / "fallback_bgm.mp3"
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-f", "lavfi", "-i",
+                "anoisesrc=d=30:c=pink:a=0.04,lowpass=f=450,highpass=f=80",
+                "-c:a", "libmp3lame", "-b:a", "128k", str(fallback_mp3),
+            ],
+            check=True,
+            timeout=25,
+        )
+        if fallback_mp3.exists() and fallback_mp3.stat().st_size > 1000:
+            return fallback_mp3
+    except Exception as e:
+        print(f"[FALLBACK_MUSIC_WARN] {e}")
     return None
 
 
@@ -1027,32 +1080,42 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     if not imgs:
         raise RuntimeError("No slide images generated.")
 
-    frames = []
+    dur = 1.85
+    trans = 0.35
+    clips = []
     for i, img in enumerate(imgs):
         tk_frame = work_dir / f"tk_{i:02d}.jpg"
         compose_tiktok_frame(img, i, len(imgs), plan["theme"], tk_frame)
-        frames.append(tk_frame)
-
-    dur = 1.65
-    trans = 0.35
-    cmd = ["ffmpeg", "-y"]
-    for f in frames:
-        cmd += ["-loop", "1", "-t", str(dur), "-i", str(f)]
+        clip = work_dir / f"clip_{i:02d}.mp4"
+        # حركة zoompan خفيفة تحاكي الحيوية داخل كل شريحة
+        zoom_expr = "min(zoom+0.0012,1.06)" if i % 2 == 0 else "if(eq(on,1),1.05,max(zoom-0.001,1.0))"
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-loop", "1", "-i", str(tk_frame),
+                "-vf", f"zoompan=z='{zoom_expr}':d={int(dur*30)}:s=1080x1920:fps=30,format=yuv420p",
+                "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip),
+            ],
+            check=True,
+        )
+        clips.append(clip)
 
     raw_mp4 = work_dir / "raw_tiktok.mp4"
-    if len(frames) == 1:
-        cmd += ["-r", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_mp4)]
+    if len(clips) == 1:
+        clips[0].replace(raw_mp4)
     else:
+        cmd = ["ffmpeg", "-y"]
+        for c in clips:
+            cmd += ["-i", str(c)]
         filter_parts = []
         prev = "[0:v]"
-        for i in range(1, len(frames)):
+        for i in range(1, len(clips)):
             offset = round(i * (dur - trans), 2)
             xf = XFADE_LIST[(i - 1) % len(XFADE_LIST)]
             out_lbl = f"[v{i}]"
             filter_parts.append(f"{prev}[{i}:v]xfade=transition={xf}:duration={trans}:offset={offset}{out_lbl}")
             prev = out_lbl
-        cmd += ["-filter_complex", ";".join(filter_parts), "-map", prev, "-r", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_mp4)]
-    subprocess.run(cmd, check=True)
+        cmd += ["-filter_complex", ";".join(filter_parts), "-map", prev, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_mp4)]
+        subprocess.run(cmd, check=True)
 
     final_mp4 = work_dir / f"{pptx_path.stem}_tiktok.mp4"
     music_query = plan.get("trend_brief", {}).get("music_query", "aesthetic lofi hip hop beat")
