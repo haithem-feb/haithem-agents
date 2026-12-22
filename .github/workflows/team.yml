@@ -24,7 +24,7 @@ on:
       max_steps:
         description: "Max action steps per run"
         required: false
-        default: "5"
+        default: "20"
       chat_id:
         description: "Telegram chat id"
         required: false
@@ -51,7 +51,7 @@ jobs:
           TEAM_GOAL: ${{ github.event.inputs.goal || '' }}
           TEAM_PROJECT_SLUG: ${{ github.event.inputs.project_slug || '' }}
           TEAM_USER_REPLY: ${{ github.event.inputs.user_reply || '' }}
-          TEAM_MAX_STEPS: ${{ github.event.inputs.max_steps || '5' }}
+          TEAM_MAX_STEPS: ${{ github.event.inputs.max_steps || '20' }}
           TELEGRAM_CHAT_ID: ${{ github.event.inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
