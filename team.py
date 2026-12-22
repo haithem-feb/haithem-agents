@@ -315,20 +315,39 @@ def create_tasks_for_goal(goal: str) -> list[dict]:
 
 
 def needs_human_approval(goal: str, task: dict, user_replies: list[str]) -> tuple[bool, str, str]:
-    if user_replies:
+    task_file = task.get("file", "")
+    approved_tag = f"approved:{task_file}".lower()
+    if any(approved_tag in r.lower() or "موافق" in r or "approve" in r.lower() for r in user_replies):
         return False, "", ""
-    text = f"{goal} {task.get('file', '')} {task.get('description', '')}".lower()
-    risky_keywords = (
-        "send email", "cold outreach", "contact clients", "payment gateway", "chargily",
-        "stripe", "login account", "create account", "publish ad", "social campaign",
-        "إرسال عرض", "مراسلة العملاء", "فتح حساب", "دفع حقيقي",
+
+    text = f"{goal} {task_file} {task.get('description', '')}".lower()
+
+    # 1) منع تام لأي معالجة مباشرة للبطاقات البنكية أو بيانات حساسة
+    forbidden_financial = (
+        "credit card", "card number", "cvv", "iban", "bank password",
+        "بطاقة بنكية", "رقم البطاقة",
     )
-    if task.get("needs_approval") or any(k in text for k in risky_keywords):
+    if any(k in text for k in forbidden_financial):
         return (
             True,
-            f"المهمة `{task.get('file')}` تتطلب اعتماداً أو إجراءً خارجياً.",
-            "أرسل موافقتك أو التفاصيل المطلوبة عبر Telegram ثم أعد تشغيل team.yml بوضع approve.",
+            f"تنبيه أمان مالي في `{task_file}`: يُمنع التعامل مع بيانات البطاقات البنكية مباشرة. يجب الاعتماد على بوابات دفع وفواتير (مثل Chargily Pay).",
+            "عدّل التوجيه أو أرسل `/team approve موافق` مع تأكيد استخدام بوابة دفع/فواتير فقط.",
         )
+
+    # 2) اشتراط موافقة مسبقة قبل المراسلات التجارية أو الحملات أو بوابات الدفع
+    commercial_keywords = (
+        "send email", "cold outreach", "contact clients", "whatsapp", "campaign",
+        "publish ad", "social post", "pricing", "invoice", "payment gateway",
+        "chargily", "stripe", "create account", "login",
+        "إرسال عرض", "مراسلة العملاء", "حملة", "إعلان", "فاتورة", "دفع", "فتح حساب",
+    )
+    if task.get("needs_approval") or any(k in text for k in commercial_keywords):
+        return (
+            True,
+            f"إجراء تجاري/خارجي يتطلب موافقتك المسبقة قبل التنفيذ: `{task_file}`.",
+            "راجع الخطة في PLAN.md ثم أرسل `/team approve موافق` في تيليغرام للمتابعة.",
+        )
+
     return False, "", ""
 
 
@@ -388,7 +407,7 @@ def main():
             "tasks": tasks,
             "current_index": 0,
             "approval_request": None,
-            "user_replies": state.get("user_replies", []),
+            "user_replies": [],
             "pause_reason": "",
             "updated_at": now_iso(),
         }
@@ -430,7 +449,7 @@ def main():
             write_plan_md(state)
             save_state(state)
             notify(
-                f"🛑 **waiting_for_user**\n"
+                f"🛑 waiting_for_user\n"
                 f"المشروع: `{state['project_slug']}`\n"
                 f"الملف: `{task['file']}`\n"
                 f"السبب: {reason}\n"
@@ -464,7 +483,7 @@ def main():
             state["pause_reason"] = str(e)
             write_plan_md(state)
             save_state(state)
-            notify(f"⏸️ **paused** بسبب حدود الحصص ({e}). سيُستأنف تلقائياً عبر Cron.")
+            notify(f"⏸️ paused بسبب حدود الحصص ({e}). سيُستأنف تلقائياً عبر Cron.")
             return
         except Exception as e:
             task["status"] = "pending"
@@ -473,7 +492,7 @@ def main():
             state["pause_reason"] = str(e)
             write_plan_md(state)
             save_state(state)
-            notify(f"⚠️ توقف مؤقت (`paused`) عند `{task['file']}`: {e}")
+            notify(f"⚠️ توقف مؤقت (paused) عند `{task['file']}`: {e}")
             return
 
     if idx >= len(tasks):
