@@ -93,12 +93,28 @@ def save_log(data: dict):
     LOG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def parse_json_safe(raw: str) -> dict:
+    txt = (raw or "").strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", txt, flags=re.DOTALL)
+    if fence:
+        txt = fence.group(1).strip()
+    start = txt.find("{")
+    end = txt.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        txt = txt[start:end + 1]
+    return json.loads(txt)
+
+
 # ================= البحث الحقيقي (Tavily) =================
 def tavily_research(query: str) -> tuple[str, list[str]]:
     if not TAVILY_API_KEY or not query:
         return "No live web search available.", []
     payload = {"api_key": TAVILY_API_KEY, "query": query, "search_depth": "basic", "max_results": 4, "include_answer": True}
-    req = urllib.request.Request("https://api.tavily.com/search", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+    req = urllib.request.Request(
+        "https://api.tavily.com/search",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+    )
     try:
         with urllib.request.urlopen(req, timeout=25) as res:
             data = json.loads(res.read().decode("utf-8", errors="ignore"))
@@ -116,73 +132,107 @@ def tavily_research(query: str) -> tuple[str, list[str]]:
 
 # ================= استدعاء النماذج والصور =================
 def ask_llm_json(prompt: str) -> dict:
-    ua = {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    ua = {
+        "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    }
+    errors = []
 
-    # 1) Gemini (اكتشاف تلقائي للنموذج المتاح لمنع 404)
+    # 1) Gemini (مع مهلة أطول ومحاولة إضافية)
     if GEMINI_API_KEY:
+        model_name = "models/gemini-2.5-flash"
         try:
             list_req = urllib.request.Request(
                 f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}",
                 headers={"User-Agent": ua["User-Agent"]},
             )
-            with urllib.request.urlopen(list_req, timeout=20) as r:
+            with urllib.request.urlopen(list_req, timeout=25) as r:
                 models = json.loads(r.read().decode()).get("models", [])
-            model_name = next(
+            picked = next(
                 (
                     m["name"] for m in models
                     if "generateContent" in (m.get("supportedGenerationMethods") or [])
                     and re.search(r"flash", m.get("name", ""), re.I)
                     and not re.search(r"tts|image|audio|embedding|live", m.get("name", ""), re.I)
                 ),
-                "models/gemini-2.0-flash",
+                model_name,
             )
-            url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={GEMINI_API_KEY}"
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"},
-            }
-            req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=ua)
-            with urllib.request.urlopen(req, timeout=45) as res:
-                raw = json.loads(res.read().decode())["candidates"][0]["content"]["parts"][0]["text"]
-            m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
-            return json.loads(m.group(0) if m else raw)
-        except Exception as e:
-            print(f"[GEMINI_FALLBACK] {e}")
+            model_name = picked
+        except Exception:
+            pass
 
-    # 2) Groq (مع User-Agent لمنع 403)
+        for attempt in range(2):
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={GEMINI_API_KEY}"
+                payload = {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"},
+                }
+                req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=ua)
+                with urllib.request.urlopen(req, timeout=90) as res:
+                    data = json.loads(res.read().decode())
+                raw = data["candidates"][0]["content"]["parts"][0]["text"]
+                return parse_json_safe(raw)
+            except Exception as e:
+                msg = f"GEMINI({model_name})#{attempt+1}: {e}"
+                print(f"[GEMINI_FALLBACK] {msg}")
+                errors.append(msg)
+
+    # 2) Groq (اكتشاف نموذج شغال من /models ثم الاستدعاء)
     if GROQ_API_KEY:
+        groq_model = "llama-3.3-70b-versatile"
+        try:
+            g_req = urllib.request.Request(
+                "https://api.groq.com/openai/v1/models",
+                headers={"Authorization": f"Bearer {GROQ_API_KEY}", "User-Agent": ua["User-Agent"]},
+            )
+            with urllib.request.urlopen(g_req, timeout=20) as r:
+                g_ids = [m.get("id", "") for m in json.loads(r.read().decode()).get("data", []) if m.get("id")]
+            picked_g = next((m for m in g_ids if re.search(r"llama-3\.3|llama-4|qwen|deepseek", m, re.I) and not re.search(r"guard|whisper|tts", m, re.I)), None)
+            if picked_g:
+                groq_model = picked_g
+        except Exception:
+            pass
+
         try:
             url = "https://api.groq.com/openai/v1/chat/completions"
             headers = dict(ua, Authorization=f"Bearer {GROQ_API_KEY}")
             payload = {
-                "model": "llama-3.3-70b-versatile",
+                "model": groq_model,
                 "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}],
                 "temperature": 0.6,
             }
             req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
-            with urllib.request.urlopen(req, timeout=45) as res:
-                raw = json.loads(res.read().decode())["choices"][0]["message"]["content"]
-            m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
-            return json.loads(m.group(0))
+            with urllib.request.urlopen(req, timeout=75) as res:
+                data = json.loads(res.read().decode())
+            raw = data["choices"][0]["message"]["content"]
+            return parse_json_safe(raw)
         except Exception as e:
-            print(f"[GROQ_FALLBACK] {e}")
+            msg = f"GROQ({groq_model}): {e}"
+            print(f"[GROQ_FALLBACK] {msg}")
+            errors.append(msg)
 
     # 3) Cloudflare AI (احتياطي ثالث)
     if CF_API_TOKEN and CF_ACCOUNT_ID:
-        url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions"
-        headers = dict(ua, Authorization=f"Bearer {CF_API_TOKEN}")
-        payload = {
-            "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-            "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}],
-            "temperature": 0.6,
-        }
-        req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
-        with urllib.request.urlopen(req, timeout=45) as res:
-            raw = json.loads(res.read().decode())["choices"][0]["message"]["content"]
-        m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
-        return json.loads(m.group(0))
+        try:
+            url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions"
+            headers = dict(ua, Authorization=f"Bearer {CF_API_TOKEN}")
+            payload = {
+                "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}],
+                "temperature": 0.6,
+            }
+            req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
+            with urllib.request.urlopen(req, timeout=75) as res:
+                data = json.loads(res.read().decode())
+            raw = data["choices"][0]["message"]["content"]
+            return parse_json_safe(raw)
+        except Exception as e:
+            msg = f"CF_AI: {e}"
+            print(f"[CF_FALLBACK] {msg}")
+            errors.append(msg)
 
-    raise RuntimeError("All LLM providers failed.")
+    raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
 
 
 def generate_cf_image(prompt: str, out_path: Path) -> Path | None:
@@ -193,7 +243,7 @@ def generate_cf_image(prompt: str, out_path: Path) -> Path | None:
         url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/{model}"
         req = urllib.request.Request(url, data=json.dumps({"prompt": prompt[:400]}).encode(), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=50) as res:
+            with urllib.request.urlopen(req, timeout=60) as res:
                 raw = res.read()
                 ctype = (res.headers.get("Content-Type") or "").lower()
             if "application/json" in ctype or raw.lstrip().startswith(b"{"):
@@ -253,7 +303,7 @@ def agent_creative_director(custom_topic: str, custom_lang: str, pages: int, use
     search_query = custom_topic or f"trending university research topic 2026 {lang} statistics"
     research_facts, refs = tavily_research(search_query)
 
-    content_slides_count = max(3, pages - 2)  # شريحة غلاف + شريحة مراجع
+    content_slides_count = max(3, pages - 2)
     topic_rule = f"Use this exact topic: {custom_topic}" if custom_topic else f"Pick a fresh, high-demand university research or business topic in {lang}. Avoid: {avoid}."
 
     prompt = f"""You are the Creative Director of a premium PowerPoint agency in Algeria.
@@ -503,7 +553,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     return out_pptx
 
 
-# ================= الوكيل 3: Video Producer (ملء شاشة TikTok + مزامنة الصوت) =================
+# ================= الوكيل 3: Video Producer =================
 def compose_tiktok_frame(slide_img_path: Path, hook_text: str, theme: dict, out_path: Path):
     canvas = Image.new("RGB", (1080, 1920), theme["bg"])
     draw = ImageDraw.Draw(canvas)
