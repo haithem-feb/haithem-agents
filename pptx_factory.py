@@ -8,6 +8,7 @@ import textwrap
 import argparse
 import subprocess
 import urllib.request
+import urllib.error
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -37,6 +38,7 @@ CF_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 CF_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 WHATSAPP_LINK = os.getenv("WHATSAPP_LINK", "").strip() or "الرابط في البايو"
 
+ZERNIO_BASE_URL = "https://zernio.com/api/v1"
 ZERNIO_API_KEY = os.getenv("ZERNIO_API_KEY", "").strip()
 ZERNIO_ACCOUNT_ID = os.getenv("ZERNIO_ACCOUNT_ID", "").strip()
 TIKTOK_PUBLISH_MODE = os.getenv("TIKTOK_PUBLISH_MODE", "direct").strip() or "direct"  # direct | draft
@@ -950,7 +952,7 @@ def get_zernio_tiktok_account_id() -> str:
         return ZERNIO_ACCOUNT_ID
     try:
         req = urllib.request.Request(
-            "https://api.zernio.com/v1/accounts",
+            f"{ZERNIO_BASE_URL}/accounts",
             headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "User-Agent": "Mozilla/5.0"},
         )
         with urllib.request.urlopen(req, timeout=25) as res:
@@ -971,34 +973,60 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
     if not account_id:
         return "لم يتم العثور على حساب TikTok مرتبط في Zernio"
     try:
-        upload_out = subprocess.check_output(
-            [
-                "curl", "-s", "-X", "POST", "https://api.zernio.com/v1/media/upload",
-                "-H", f"Authorization: Bearer {ZERNIO_API_KEY}",
-                "-F", f"file=@{mp4_path}",
-            ],
-            text=True,
-            timeout=60,
-        )
-        media_url = json.loads(upload_out).get("url", "")
+        media_url = ""
+        last_upload_out = ""
+        for ep in (f"{ZERNIO_BASE_URL}/media", f"{ZERNIO_BASE_URL}/media/upload"):
+            upload_out = subprocess.check_output(
+                [
+                    "curl", "-sS", "-X", "POST", ep,
+                    "-H", f"Authorization: Bearer {ZERNIO_API_KEY}",
+                    "-F", f"file=@{mp4_path}",
+                ],
+                text=True,
+                timeout=60,
+            )
+            last_upload_out = upload_out
+            try:
+                u_json = json.loads(upload_out)
+                media_url = (
+                    u_json.get("url")
+                    or (u_json.get("media") or {}).get("url")
+                    or (u_json.get("data") or {}).get("url")
+                    or ""
+                )
+                if media_url:
+                    break
+            except Exception:
+                continue
+
         if not media_url:
-            return f"فشل رفع الفيديو: {upload_out[:120]}"
+            return f"فشل رفع الفيديو: {last_upload_out[:180]}"
 
         payload = {
-            "accountId": account_id,
-            "platform": "tiktok",
-            "mediaUrls": [media_url],
-            "caption": caption[:2000],
-            "publishMode": TIKTOK_PUBLISH_MODE,
+            "content": caption[:2000],
+            "platforms": [{"platform": "tiktok", "accountId": account_id}],
+            "mediaItems": [{"type": "video", "url": media_url}],
         }
+        if TIKTOK_PUBLISH_MODE.lower() == "direct":
+            payload["publishNow"] = True
+
         req = urllib.request.Request(
-            "https://api.zernio.com/v1/posts",
+            f"{ZERNIO_BASE_URL}/posts",
             data=json.dumps(payload).encode(),
-            headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+            headers={
+                "Authorization": f"Bearer {ZERNIO_API_KEY}",
+                "Content-Type": "application/json",
+                "User-Agent": "Mozilla/5.0",
+            },
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=45) as res:
-            return f"تم النشر تلقائياً ({TIKTOK_PUBLISH_MODE}) — HTTP {res.status} ✅"
+            res_body = json.loads(res.read().decode("utf-8", errors="ignore"))
+            post_status = (res_body.get("post") or {}).get("status", res.status)
+            return f"تم الإرسال إلى TikTok ({TIKTOK_PUBLISH_MODE}) — الحالة: {post_status} ✅"
+    except urllib.error.HTTPError as e:
+        err_txt = e.read().decode("utf-8", errors="ignore")[:200]
+        return f"خطأ Zernio ({e.code}): {err_txt}"
     except Exception as e:
         return f"خطأ Zernio: {e}"
 
