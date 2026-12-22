@@ -74,3 +74,48 @@ jobs:
           else
             echo "No state or file changes to commit."
           fi
+
+      - name: Set up Node.js (for Vercel CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Deploy Completed Project to Vercel & Notify Telegram
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ github.event.inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ ! -f team_state.json ]; then
+            exit 0
+          fi
+
+          STATUS=$(python3 -c "import json; d=json.load(open('team_state.json')); print(d.get('status',''))")
+          SLUG=$(python3 -c "import json; d=json.load(open('team_state.json')); print(d.get('project_slug',''))")
+
+          if [ "$STATUS" != "completed" ] || [ -z "$SLUG" ]; then
+            echo "Team status is '$STATUS'; skipping Vercel deploy."
+            exit 0
+          fi
+
+          PROJ_DIR="projects/${SLUG}"
+          if [ ! -f "${PROJ_DIR}/index.html" ] && [ ! -f "${PROJ_DIR}/public/index.html" ] && [ ! -f "${PROJ_DIR}/vercel.json" ]; then
+            echo "No web entry found in ${PROJ_DIR}; skipping Vercel deploy."
+            exit 0
+          fi
+
+          if [ -z "${VERCEL_TOKEN:-}" ]; then
+            echo "VERCEL_TOKEN missing; skipping deploy."
+            exit 0
+          fi
+
+          DEPLOY_OUTPUT=$(npx --yes vercel deploy "${PROJ_DIR}" --prod --yes --token="$VERCEL_TOKEN" 2>&1)
+          echo "$DEPLOY_OUTPUT"
+          DEPLOY_URL=$(echo "$DEPLOY_OUTPUT" | grep -Eo 'https://[a-zA-Z0-9._-]+\.vercel\.app' | tail -n 1 || true)
+
+          if [ -n "${TELEGRAM_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ] && [ -n "$DEPLOY_URL" ]; then
+            MSG=$(printf '🚀 اكتمل مشروع الفريق المستقل وتم نشره على Vercel!\nالمشروع: %s\nالرابط المباشر: %s' "$SLUG" "$DEPLOY_URL")
+            curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+              -d chat_id="${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=${MSG}" >/dev/null
+          fi
