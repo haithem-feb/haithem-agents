@@ -6,6 +6,7 @@ import base64
 import random
 import argparse
 import subprocess
+import urllib.parse
 import urllib.request
 import urllib.error
 from pathlib import Path
@@ -35,6 +36,7 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 CF_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 CF_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
+PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "").strip()
 WHATSAPP_LINK = os.getenv("WHATSAPP_LINK", "").strip() or "الرابط في البايو"
 
 ZERNIO_BASE_URL = "https://zernio.com/api/v1"
@@ -136,7 +138,7 @@ def find_font(bold: bool = True) -> str:
         ["Tajawal-Regular.ttf", "Cairo-Regular.ttf", "NotoSansArabic-Regular.ttf", "Amiri-Regular.ttf", "DejaVuSans.ttf"]
     )
     for pat in preferred:
-        for base in (Path("/usr/share/fonts"), Path.home() / ".local/share/fonts", Path("assets/fonts")):
+        for base in (Path("/usr/share/fonts"), Path.home() / ".local/share/fonts"):
             if base.exists():
                 found = list(base.rglob(pat))
                 if found:
@@ -364,6 +366,7 @@ def agent_trend_scout(custom_topic: str, custom_lang: str, used_topics: list[str
             "chosen_topic": custom_topic,
             "language": lang,
             "angle": "High-end academic slide showcase",
+            "music_query": "lofi chill beat",
         }
 
     prompt = f"""You are a TikTok Growth & Competitor Analyst for a PowerPoint design studio in Algeria.
@@ -379,7 +382,8 @@ Return strictly valid JSON:
 {{
   "chosen_topic": "Specific compelling topic in {lang}",
   "language": "{lang}",
-  "angle": "Why this visual showcase stops viewers from scrolling"
+  "angle": "Why this visual showcase stops viewers from scrolling",
+  "music_query": "2-to-4 word English royalty-free music search query (e.g. 'lofi chill beat' or 'ambient corporate tech')"
 }}"""
     return ask_llm_json(prompt)
 
@@ -1000,7 +1004,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     return out_pptx
 
 
-# ================= الوكيل 3: Video Producer (عرض نظيف بدون نصوص + صوت محلي مضمون) =================
+# ================= الوكيل 3: Video Producer (عرض نظيف بدون نصوص + Pixabay + zoompan) =================
 def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_slides: int, theme: dict, out_path: Path):
     canvas = Image.new("RGB", (1080, 1920), theme["bg"])
     draw = ImageDraw.Draw(canvas)
@@ -1022,11 +1026,51 @@ def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_slides: int
 
 
 def fetch_auto_music(query: str, work_dir: Path) -> Path | None:
-    # يعتمد على assets/music فقط (بدون yt-dlp أو SoundCloud)
+    search_term = (query or "").strip() or random.choice([
+        "lofi chill beat",
+        "ambient corporate tech",
+        "minimalist electronic instrumental",
+    ])
+    out_mp3 = work_dir / "pixabay_bgm.mp3"
+
+    # 1) جلب تلقائي عبر Pixabay Audio API (إذا توفر المفتاح)
+    if PIXABAY_API_KEY:
+        try:
+            q = urllib.parse.quote_plus(search_term)
+            url = f"https://pixabay.com/api/audio/?key={PIXABAY_API_KEY}&q={q}&per_page=10"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=25) as res:
+                data = json.loads(res.read().decode("utf-8", errors="ignore"))
+            hits = data.get("hits") or []
+            audio_urls = [
+                h.get("audio") or h.get("url") or h.get("download_url")
+                for h in hits
+                if isinstance(h, dict) and (h.get("audio") or h.get("url") or h.get("download_url"))
+            ]
+            if audio_urls:
+                chosen_url = random.choice(audio_urls)
+                dl_req = urllib.request.Request(chosen_url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(dl_req, timeout=40) as dl_res:
+                    raw_audio = dl_res.read()
+                if len(raw_audio) > 10000:
+                    tmp_file = work_dir / "pixabay_raw"
+                    tmp_file.write_bytes(raw_audio)
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-i", str(tmp_file), "-c:a", "libmp3lame", "-b:a", "128k", str(out_mp3)],
+                        check=True,
+                        timeout=30,
+                    )
+                    if out_mp3.exists() and out_mp3.stat().st_size > 10000:
+                        return out_mp3
+        except Exception as e:
+            print(f"[PIXABAY_MUSIC_WARN] {e}")
+
+    # 2) احتياطي محلي إذا وجدت ملفات في assets/music/
     local_tracks = sorted(MUSIC_DIR.glob("*.mp3")) if MUSIC_DIR.exists() else []
     if local_tracks:
         return random.choice(local_tracks)
 
+    # 3) احتياطي أخير عبر ffmpeg حتى لا يخرج الفيديو صامتاً
     fallback_mp3 = work_dir / "fallback_bgm.mp3"
     try:
         subprocess.run(
@@ -1090,7 +1134,8 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
         subprocess.run(cmd, check=True)
 
     final_mp4 = work_dir / f"{pptx_path.stem}_tiktok.mp4"
-    track = fetch_auto_music("", work_dir)
+    music_query = plan.get("trend_brief", {}).get("music_query", "lofi chill beat")
+    track = fetch_auto_music(music_query, work_dir)
     if track and track.exists():
         subprocess.run(
             [
