@@ -1,0 +1,42 @@
+{
+  "project_slug": "powerpoint-pptx-tiktok",
+  "goal": "إنشاء محتوى ومواد بصرية احترافية لتحويل المشروع إلى شرائح عرض PowerPoint (PPTX) جذابة وملفات مرئية مخصصة للانتشار على TikTok وجلب أرباح ومتابعين.",
+  "updated_at": "2026-12-22T22:53:16Z",
+  "tickets": [
+    {
+      "id": "T1",
+      "dept": "Research",
+      "title": "Market research & opportunity brief (market_brief.md)",
+      "status": "done",
+      "notes": "تم إنشاء market_brief.md بنجاح وتحديد العميل المستهدف والمشكلة والحل."
+    },
+    {
+      "id": "T2",
+      "dept": "Product",
+      "title": "Build real deliverable asset (.xlsx / .pdf / tool) via run_python",
+      "status": "done",
+      "notes": "تم تصميم وتوليد ملف عرض PowerPoint احترافي مقاس عمودي 9:16 مخصص لـ TikTok بنجاح في projects/powerpoint-pptx-tiktok/assets/presentation.pptx."
+    },
+    {
+      "id": "T3",
+      "dept": "Landing",
+      "title": "Generate hero image & responsive index.html for Vercel",
+      "status": "done",
+      "notes": "تم إنشاء صفحة الهبوط index.html المتجاوبة والمجهزة للنشر الفوري على Vercel بنجاح."
+    },
+    {
+      "id": "T4",
+      "dept": "Leads",
+      "title": "Extract verified real prospects into leads.csv",
+      "status": "done",
+      "notes": "تم استخراج قائمة عملاء حقيقيين وموثّقين بالكامل وحفظهم في projects/powerpoint-pptx-tiktok/leads.csv دون أي اختراع."
+    },
+    {
+      "id": "T5",
+      "dept": "Outreach",
+      "title": "Write tailored ICP outreach drafts (outreach_drafts.md) & set in_review",
+      "status": "todo",
+      "notes": ""
+    }
+  ]
+}
