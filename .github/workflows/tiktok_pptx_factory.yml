@@ -47,13 +47,17 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install System Tools (LibreOffice, Poppler, FFmpeg, Arabic Fonts)
+      - name: Install System Tools & Modern Arabic Font (Tajawal)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libreoffice-impress poppler-utils ffmpeg fonts-dejavu fonts-hosny-amiri
+          sudo apt-get install -y -qq libreoffice-impress poppler-utils ffmpeg fonts-dejavu fonts-hosny-amiri libfribidi0 libharfbuzz0b libraqm0
+          sudo mkdir -p /usr/share/fonts/truetype/tajawal
+          sudo curl -fsSL -o /usr/share/fonts/truetype/tajawal/Tajawal-Regular.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/Tajawal-Regular.ttf" || true
+          sudo curl -fsSL -o /usr/share/fonts/truetype/tajawal/Tajawal-Bold.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/Tajawal-Bold.ttf" || true
+          sudo fc-cache -f
 
       - name: Install Python Libraries
-        run: pip install --quiet python-pptx matplotlib arabic-reshaper python-bidi edge-tts pillow
+        run: pip install --quiet python-pptx matplotlib arabic-reshaper python-bidi pillow
 
       - name: Run PPTX & TikTok Factory
         env:
