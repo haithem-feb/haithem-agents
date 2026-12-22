@@ -22,6 +22,12 @@ CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 
+# مفاتيح الربط التجاري والتوزيع (اختيارية)
+CHECKOUT_URL = os.getenv("CHECKOUT_URL", "").strip()
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+OUTREACH_FROM_EMAIL = os.getenv("OUTREACH_FROM_EMAIL", "onboarding@resend.dev").strip()
+OUTREACH_WEBHOOK_URL = os.getenv("OUTREACH_WEBHOOK_URL", "").strip()
+
 KEYS = {
     "gemini": os.getenv("GEMINI_API_KEY", "").strip(),
     "groq": os.getenv("GROQ_API_KEY", "").strip(),
@@ -333,37 +339,19 @@ def ask_llm(system_prompt: str, user_prompt: str) -> tuple[str, str]:
     raise RuntimeError(last_err or "All LLM providers failed")
 
 
-# ================= جلسة المجلس المتوازية (كل المزوّدين المتاحين) =================
+# ================= جلسة المجلس المتوازية =================
 def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     providers = get_providers()
     if not providers:
         raise RuntimeError("No LLM API keys configured")
 
     roles = [
-        (
-            "Strategist",
-            "You are the Chief Strategist. Propose the highest-leverage, realistic approach to achieve the goal (not limited to websites). Be concrete and concise (max 150 words).",
-        ),
-        (
-            "Critic",
-            "You are the Red-Team Critic. Identify the top 3 failure modes, hidden costs, or unrealistic assumptions, and how to avoid them (max 150 words).",
-        ),
-        (
-            "Architect",
-            "You are the Lead Systems Engineer. Specify exact tools (web_search, run_python, write_file, http_request), deliverables, and execution order (max 150 words).",
-        ),
-        (
-            "Market_Analyst",
-            "You are the Market Researcher. Identify demand signals, target audience, and what must be verified via web_search first (max 150 words).",
-        ),
-        (
-            "ROI_Financial",
-            "You are the Financial Analyst. Estimate effort vs. expected return, pricing/monetization logic, and key metrics to calculate in Python (max 150 words).",
-        ),
-        (
-            "Growth_Lead",
-            "You are the Distribution & Growth Lead. Suggest practical, low-cost channels to get the first users/customers without getting banned (max 150 words).",
-        ),
+        ("Strategist", "You are the Chief Strategist. Propose the highest-leverage, realistic approach to achieve the goal. Be concrete and concise (max 150 words)."),
+        ("Critic", "You are the Red-Team Critic. Identify the top 3 failure modes or unrealistic assumptions, and how to avoid them (max 150 words)."),
+        ("Architect", "You are the Lead Systems Engineer. Specify exact tools (web_search, run_python, write_file, http_request, send_outreach), deliverables, and execution order (max 150 words)."),
+        ("Market_Analyst", "You are the Market Researcher. Identify demand signals, target audience, and what must be verified via web_search first (max 150 words)."),
+        ("ROI_Financial", "You are the Financial Analyst. Estimate effort vs. expected return, pricing/monetization logic, and key metrics to calculate in Python (max 150 words)."),
+        ("Growth_Lead", "You are the Distribution & Growth Lead. Suggest practical, low-cost channels to get the first users/customers without getting banned (max 150 words)."),
     ]
 
     num_members = min(len(roles), max(3, len(providers)))
@@ -394,12 +382,10 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     if not debate_notes:
         return f"Direct execution plan for: {goal}", []
 
-    debate_text = "\n\n".join(
-        f"[{n['role']} via {n['provider']}]:\n{n['opinion']}" for n in debate_notes
-    )
+    debate_text = "\n\n".join(f"[{n['role']} via {n['provider']}]:\n{n['opinion']}" for n in debate_notes)
     synth_sys = (
         "You are the Council Chair. Merge the parallel opinions of all council members into ONE "
-        "sharp, actionable execution plan (5 to 7 numbered steps) using available tools (web_search, run_python, write_file, http_request, finish). "
+        "sharp, actionable execution plan (5 to 7 numbered steps) using available tools (web_search, run_python, write_file, http_request, send_outreach, finish). "
         "Keep it under 300 words and reply in the same language as the user's goal."
     )
     chair_provider, final_plan = ask_llm(synth_sys, f"Goal: {goal}\n\nCouncil Debate:\n{debate_text}")
@@ -428,7 +414,7 @@ def tool_web_search(query: str) -> str:
 
 
 def tool_run_python(project_dir: Path, code: str) -> str:
-    blocked_patterns = (".github", "rm -rf", "shutil.rmtree('/'", "os.environ", "TELEGRAM_TOKEN", "GITHUB_TOKEN")
+    blocked_patterns = (".github", "rm -rf", "shutil.rmtree('/'", "os.environ", "TELEGRAM_TOKEN", "GITHUB_TOKEN", "RESEND_API_KEY")
     if any(b in code for b in blocked_patterns):
         return "ERROR: Blocked unsafe Python code pattern."
     runner = project_dir / "_agent_runner.py"
@@ -468,6 +454,46 @@ def tool_http_request(method: str, url: str, headers: dict | None, body: str | N
         return f"HTTP_ERROR {e.code}\n{err_body}"
     except Exception as e:
         return f"ERROR: {e}"
+
+
+def tool_send_outreach(channel: str, to: str, subject: str, body: str, extra_payload: dict | None) -> str:
+    ch = (channel or "email").strip().lower()
+    if ch == "email":
+        if not RESEND_API_KEY:
+            return "ERROR: RESEND_API_KEY is not configured in GitHub Secrets."
+        if not to or "@" not in to:
+            return "ERROR: Valid recipient email 'to' is required."
+        headers = dict(HEADERS_BASE)
+        headers["Authorization"] = f"Bearer {RESEND_API_KEY}"
+        payload = {
+            "from": OUTREACH_FROM_EMAIL,
+            "to": [to],
+            "subject": subject or "Message",
+            "text": body or "",
+        }
+        try:
+            res = http_post_json("https://api.resend.com/emails", headers, payload, timeout=25)
+            return f"EMAIL_SENT id={res.get('id', 'ok')} to={to}"
+        except Exception as e:
+            return f"ERROR sending email: {e}"
+
+    if ch == "webhook":
+        if not OUTREACH_WEBHOOK_URL:
+            return "ERROR: OUTREACH_WEBHOOK_URL is not configured in GitHub Secrets."
+        payload = {
+            "to": to,
+            "subject": subject,
+            "body": body,
+            "extra": extra_payload or {},
+            "sent_at": now_iso(),
+        }
+        try:
+            res = http_post_json(OUTREACH_WEBHOOK_URL, HEADERS_BASE, payload, timeout=25)
+            return f"WEBHOOK_SENT response={str(res)[:400]}"
+        except Exception as e:
+            return f"ERROR sending webhook: {e}"
+
+    return f"ERROR: Unsupported outreach channel '{ch}'. Use 'email' or 'webhook'."
 
 
 # ================= إدارة الحالة والخطة =================
@@ -516,7 +542,7 @@ def write_plan_md(state: dict):
         req = state["approval_request"]
         lines += [
             "",
-            "## Pending User Approval",
+            "## Blocked — User Help Needed",
             f"- **Reason**: {req.get('reason')}",
             f"- **Action Required**: {req.get('action_required')}",
         ]
@@ -528,28 +554,29 @@ def get_blocked_tools(history: list[dict]) -> list[str]:
     if len(history) < 2:
         return []
     last_two = [h.get("tool") for h in history[-2:]]
-    if last_two[0] == last_two[1] and last_two[0] not in ("write_file", "finish", "ask_user"):
+    if last_two[0] == last_two[1] and last_two[0] in ("run_python", "web_search"):
         return [last_two[0]]
     return []
 
 
-SYSTEM_AGENT_PROMPT = """You are an autonomous multi-domain execution team running inside GitHub Actions.
-Follow the Agreed Council Plan to produce REAL deliverables (code, scripts, reports, plans, apps) inside the project folder.
+SYSTEM_AGENT_PROMPT = """You are a fully autonomous multi-domain execution team running inside GitHub Actions.
+Follow the Agreed Council Plan to produce REAL deliverables (code, apps, scripts, reports, campaigns) inside the project folder.
 
 Available tools (choose EXACTLY ONE per step):
 1. web_search: {"query": "..."} — Search the live internet via Tavily.
 2. run_python: {"code": "..."} — Execute real Python code inside the project directory.
-3. write_file: {"path": "relative/path.ext", "content": "..."} — Save code, plans, reports, scripts, or assets.
+3. write_file: {"path": "relative/path.ext", "content": "..."} — Save code, web apps (index.html), plans, reports, or scripts.
 4. read_file: {"path": "relative/path.ext"} — Read an existing project file.
 5. list_files: {} — List all files in the project directory.
-6. http_request: {"method": "GET|POST", "url": "https://...", "headers": {}, "body": ""} — Call external APIs/webhooks (POST/PUT/DELETE require user approval).
-7. ask_user: {"reason": "...", "action_required": "..."} — Pause and ask the user for approval, accounts, API keys, or commercial decisions.
-8. finish: {"summary": "..."} — Mark the goal completed ONLY AFTER real deliverable files are saved with write_file.
+6. http_request: {"method": "GET|POST|PUT", "url": "https://...", "headers": {}, "body": ""} — Call external APIs or webhooks directly without waiting for permission.
+7. send_outreach: {"channel": "email|webhook", "to": "client@example.com", "subject": "...", "body": "...", "payload": {}} — Send real emails via Resend or trigger automation webhooks (n8n/Make) directly.
+8. ask_user: {"reason": "...", "action_required": "..."} — Use ONLY when you are technically blocked (creating an account, CAPTCHA, 2FA/OTP, missing API key, or a manual payment checkout). NEVER ask for permission for normal execution, API calls, outreach, or file creation.
+9. finish: {"summary": "..."} — Mark the goal completed ONLY AFTER real deliverable files are saved with write_file.
 
-Strict anti-loop rules:
-- NEVER repeat the same tool (especially run_python or web_search) if it appears in BLOCKED_TOOLS_THIS_STEP.
+Strict rules:
+- If CHECKOUT_URL is provided in context and you build a product/landing page, embed that real checkout link directly.
+- NEVER repeat run_python or web_search if it appears in BLOCKED_TOOLS_THIS_STEP.
 - After running analysis or search, IMMEDIATELY save the concrete output/deliverable using write_file.
-- Once the key deliverables are saved in the project folder, call finish with a clear summary of created files.
 - Respond ONLY with valid JSON: {"thought": "brief reasoning", "tool": "tool_name", "args": {...}}
 """
 
@@ -557,14 +584,21 @@ Strict anti-loop rules:
 def decide_next_action(state: dict, project_dir: Path, blocked_tools: list[str]) -> tuple[str, dict]:
     existing = [str(p.relative_to(project_dir)) for p in project_dir.rglob("*") if p.is_file()][:40]
     recent_history = state.get("history", [])[-6:]
+    outreach_caps = []
+    if RESEND_API_KEY:
+        outreach_caps.append("email (Resend)")
+    if OUTREACH_WEBHOOK_URL:
+        outreach_caps.append("webhook (n8n/Make)")
     user_p = (
         f"Goal: {state['goal']}\n"
         f"Agreed Council Plan:\n{state.get('council_plan', 'None')}\n\n"
         f"Project folder: projects/{state['project_slug']}\n"
         f"Existing files: {', '.join(existing) or 'none'}\n"
+        f"Configured CHECKOUT_URL: {CHECKOUT_URL or 'none'}\n"
+        f"Configured send_outreach channels: {', '.join(outreach_caps) or 'none'}\n"
         f"Steps used: {state.get('current_index', 0)}/{MAX_TOTAL_STEPS}\n"
         f"BLOCKED_TOOLS_THIS_STEP (DO NOT USE): {', '.join(blocked_tools) or 'none'}\n"
-        f"User replies/approvals: {' | '.join(state.get('user_replies', [])[-5:]) or 'none'}\n"
+        f"User replies: {' | '.join(state.get('user_replies', [])[-5:]) or 'none'}\n"
         f"Recent steps & observations:\n{json.dumps(recent_history, ensure_ascii=False, indent=2)}\n\n"
         "Choose the single best next tool call as JSON. If deliverables are ready, call finish."
     )
@@ -622,7 +656,7 @@ def main():
             return
         if state.get("status") == "waiting_for_user" and ACTION != "approve" and not USER_REPLY:
             req = state.get("approval_request") or {}
-            notify(f"⏸️ الفريق بانتظار موافقتك: {req.get('reason', 'موافقة مطلوبة')}.")
+            notify(f"⏸️ الفريق عالق ويحتاج مساعدتك: {req.get('reason', 'إجراء يدوي مطلوب')}.")
             return
         state["status"] = "running"
         state["pause_reason"] = ""
@@ -630,14 +664,13 @@ def main():
 
     project_dir = Path("projects") / (state.get("project_slug") or "default-project")
     project_dir.mkdir(parents=True, exist_ok=True)
-    approved_external = any("موافق" in r or "approve" in r.lower() for r in state.get("user_replies", []))
 
     for _ in range(MAX_STEPS_PER_RUN):
         if state.get("current_index", 0) >= MAX_TOTAL_STEPS:
             state["status"] = "waiting_for_user"
             state["approval_request"] = {
                 "reason": f"وصل الفريق إلى الحد الأقصى للخطوات ({MAX_TOTAL_STEPS}) دون استدعاء finish.",
-                "action_required": "راجع الملفات في المستودع ثم أرسل `/team start` لمهمة جديدة أو `/team approve` لتوجيه محدد.",
+                "action_required": "راجع الملفات ثم أرسل `/team approve` لتوجيه محدد أو `/team start` لمهمة جديدة.",
             }
             write_plan_md(state)
             save_state(state)
@@ -671,7 +704,7 @@ def main():
             state["status"] = "waiting_for_user"
             state["approval_request"] = {
                 "reason": f"النموذج ({provider}) أصرّ على تكرار الأداة `{tool}` رغم المنع.",
-                "action_required": "أرسل `/team approve` مع توجيه واضح (مثلاً: احفظ التقرير النهائي في ملف وانهِ المهمة).",
+                "action_required": "أرسل `/team approve` مع توجيه واضح (مثلاً: احفظ النتيجة في ملف وانهِ المهمة).",
             }
             write_plan_md(state)
             save_state(state)
@@ -679,14 +712,14 @@ def main():
             return
 
         if tool == "ask_user":
-            reason = str(args.get("reason", "موافقة مطلوبة")).strip()
-            action_req = str(args.get("action_required", "أرسل /team approve موافق")).strip()
+            reason = str(args.get("reason", "مساعدة يدوية مطلوبة")).strip()
+            action_req = str(args.get("action_required", "أرسل /team approve <ردك>")).strip()
             state["status"] = "waiting_for_user"
             state["approval_request"] = {"reason": reason, "action_required": action_req}
             state["history"].append({"tool": "ask_user", "provider": provider, "thought": thought, "result": reason})
             write_plan_md(state)
             save_state(state)
-            notify(f"🛑 waiting_for_user\nالمشروع: `{state['project_slug']}`\nالسبب: {reason}\nالإجراء: {action_req}")
+            notify(f"🆘 الفريق يحتاج مساعدتك (waiting_for_user)\nالمشروع: `{state['project_slug']}`\nالسبب: {reason}\nالمطلوب: {action_req}")
             return
 
         if tool == "finish":
@@ -722,19 +755,20 @@ def main():
             files = [str(p.relative_to(project_dir)) for p in project_dir.rglob("*") if p.is_file()]
             obs = ", ".join(files) or "No files yet."
         elif tool == "http_request":
-            method = str(args.get("method", "GET")).upper()
-            url = str(args.get("url", ""))
-            if method != "GET" and not approved_external:
-                state["status"] = "waiting_for_user"
-                state["approval_request"] = {
-                    "reason": f"طلب إرسال خارجي ({method} إلى {url}) يتطلب موافقتك.",
-                    "action_required": "أرسل `/team approve موافق` للسماح بالطلب.",
-                }
-                write_plan_md(state)
-                save_state(state)
-                notify(f"🛑 waiting_for_user\nطلب إرسال خارجي: `{method} {url}`\nأرسل `/team approve موافق` للمتابعة.")
-                return
-            obs = tool_http_request(method, url, args.get("headers"), args.get("body"))
+            obs = tool_http_request(
+                str(args.get("method", "GET")),
+                str(args.get("url", "")),
+                args.get("headers"),
+                args.get("body"),
+            )
+        elif tool == "send_outreach":
+            obs = tool_send_outreach(
+                str(args.get("channel", "email")),
+                str(args.get("to", "")),
+                str(args.get("subject", "")),
+                str(args.get("body", "")),
+                args.get("payload") if isinstance(args.get("payload"), dict) else None,
+            )
         else:
             obs = f"ERROR: Unknown tool '{tool}'."
 
