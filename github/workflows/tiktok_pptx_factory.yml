@@ -1,0 +1,95 @@
+name: TikTok PPTX Autonomous Factory
+
+on:
+  schedule:
+    - cron: "0 7 * * *"   # 08:00 صباحاً بتوقيت الجزائر
+    - cron: "0 17 * * *"  # 18:00 مساءً بتوقيت الجزائر
+    - cron: "0 21 * * *"  # 22:00 ليلاً للتقرير اليومي
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "produce | report | add_order"
+        required: false
+        default: "produce"
+      topic:
+        description: "Custom topic (optional)"
+        required: false
+        default: ""
+      lang:
+        description: "Arabic | French | English (optional)"
+        required: false
+        default: ""
+      pages:
+        description: "Number of slides"
+        required: false
+        default: "10"
+      client:
+        description: "Client name (for add_order)"
+        required: false
+        default: ""
+      paid:
+        description: "true | false (for add_order)"
+        required: false
+        default: "false"
+
+permissions:
+  contents: write
+
+jobs:
+  factory:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install System Tools (LibreOffice, Poppler, FFmpeg, Arabic Fonts)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libreoffice-impress poppler-utils ffmpeg fonts-dejavu fonts-hosny-amiri
+
+      - name: Install Python Libraries
+        run: pip install --quiet python-pptx matplotlib arabic-reshaper python-bidi edge-tts pillow
+
+      - name: Run PPTX & TikTok Factory
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WHATSAPP_LINK: ${{ secrets.WHATSAPP_LINK }}
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          if [ -z "$MODE" ]; then
+            if [ "${{ github.event.schedule }}" = "0 21 * * *" ]; then
+              MODE="report"
+            else
+              MODE="produce"
+            fi
+          fi
+          python3 pptx_factory.py \
+            --mode "$MODE" \
+            --topic "${{ github.event.inputs.topic || '' }}" \
+            --lang "${{ github.event.inputs.lang || '' }}" \
+            --pages "${{ github.event.inputs.pages || '10' }}" \
+            --client "${{ github.event.inputs.client || '' }}" \
+            --paid "${{ github.event.inputs.paid || 'false' }}"
+
+      - name: Commit Studio Log
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if [ -f pptx_studio/studio_log.json ]; then
+            git add pptx_studio/studio_log.json
+            if ! git diff --cached --quiet; then
+              git commit -m "Update TikTok PPTX studio log"
+              git push
+            fi
+          fi
