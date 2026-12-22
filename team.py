@@ -53,6 +53,7 @@ BLOCKED_PREFIXES = (".github/", ".git/", "node_modules/", ".vercel/")
 STATE_FILE = Path("team_state.json")
 PLAN_FILE = Path("PLAN.md")
 MEMORY_FILE = Path("MEMORY.md")
+SOUL_FILE = Path("SOUL.md")
 SKILLS_DIR = Path("skills")
 _MODEL_CACHE = {}
 
@@ -108,6 +109,15 @@ def extract_json_block(text: str) -> dict:
     return json.loads(raw[start:end + 1])
 
 
+def load_soul_md() -> str:
+    if SOUL_FILE.exists():
+        try:
+            return SOUL_FILE.read_text(encoding="utf-8").strip()[:3500]
+        except Exception:
+            return ""
+    return ""
+
+
 def load_memory_md() -> str:
     if MEMORY_FILE.exists():
         try:
@@ -133,6 +143,21 @@ def list_saved_skills() -> str:
         return "none"
     files = sorted(str(p.relative_to(SKILLS_DIR)) for p in SKILLS_DIR.rglob("*") if p.is_file())
     return ", ".join(files[:30]) or "none"
+
+
+def load_playbook_skills_index() -> str:
+    """يعرض ملخصاً سريعاً لمهارات .md الموجودة في skills/ ليختار الوكيل قراءتها."""
+    if not SKILLS_DIR.exists():
+        return "none"
+    items = []
+    for p in sorted(SKILLS_DIR.rglob("*.md"))[:15]:
+        try:
+            first_line = next((ln.strip() for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()), "")
+            rel = str(p.relative_to(SKILLS_DIR))
+            items.append(f"- {rel}: {first_line[:120]}")
+        except Exception:
+            continue
+    return "\n".join(items) or "none"
 
 
 # ================= استدعاء النماذج (اكتشاف تلقائي لمنع 404) =================
@@ -413,18 +438,22 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     if not providers:
         raise RuntimeError("No LLM API keys configured")
 
+    soul_ctx = load_soul_md()
     memory_ctx = load_memory_md()
     skills_ctx = list_saved_skills()
+    playbooks_ctx = load_playbook_skills_index()
     goal_with_mem = (
         f"Goal: {goal}\n\n"
-        f"Long-Term Memory:\n{memory_ctx or 'None'}\n\n"
-        f"Reusable Skills in skills/: {skills_ctx}"
+        f"Core Operating Soul (SOUL.md — STRICTLY FOLLOW):\n{soul_ctx or 'None'}\n\n"
+        f"Long-Term Memory (MEMORY.md):\n{memory_ctx or 'None'}\n\n"
+        f"Available Skills in skills/: {skills_ctx}\n"
+        f"Playbook Skills (.md):\n{playbooks_ctx}"
     )
 
     roles = [
-        ("Strategist", "You are the Chief Strategist. Propose the highest-leverage, realistic approach to achieve the goal (not limited to websites). Be concrete and concise (max 150 words)."),
-        ("Critic", "You are the Red-Team Critic. Identify the top 3 failure modes or unrealistic assumptions, and how to avoid them (max 150 words)."),
-        ("Architect", "You are the Lead Systems Engineer. Specify exact tools (web_search, browse_url, install_tool, run_shell, run_python, generate_image, write_file, save_skill, http_request, send_outreach), missing packages to install if any, deliverables, and execution order (max 150 words)."),
+        ("Strategist", "You are the Chief Strategist. Propose the highest-leverage, realistic approach to achieve the goal while strictly respecting SOUL.md. Be concrete and concise (max 150 words)."),
+        ("Critic", "You are the Red-Team Critic. Identify the top 3 failure modes or violations of SOUL.md (like fake emails or missing deliverables), and how to avoid them (max 150 words)."),
+        ("Architect", "You are the Lead Systems Engineer. Specify exact tools (read_skill, web_search, browse_url, install_tool, run_shell, run_python, generate_image, write_file, save_skill, http_request, send_outreach), which skills/*.md to read first, deliverables, and execution order (max 150 words)."),
         ("Market_Analyst", "You are the Market Researcher. Identify demand signals, target audience, and what must be verified via web_search/browse_url first (max 150 words)."),
         ("ROI_Financial", "You are the Financial Analyst. Estimate effort vs. expected return, pricing/monetization logic, and key metrics to calculate in Python (max 150 words)."),
         ("Growth_Lead", "You are the Distribution & Growth Lead. Suggest practical, low-cost channels to get the first users/customers without getting banned (max 150 words)."),
@@ -461,8 +490,9 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     debate_text = "\n\n".join(f"[{n['role']} via {n['provider']}]:\n{n['opinion']}" for n in debate_notes)
     synth_sys = (
         "You are the Council Chair. Merge the parallel opinions of all council members into ONE "
-        "sharp, actionable execution plan (5 to 7 numbered steps) using available tools "
-        "(web_search, browse_url, install_tool, run_shell, run_python, generate_image, write_file, save_skill, http_request, send_outreach, save_memory, finish). "
+        "sharp, actionable execution plan (5 to 7 numbered steps) that strictly obeys SOUL.md and uses available tools "
+        "(read_skill, web_search, browse_url, install_tool, run_shell, run_python, generate_image, write_file, save_skill, http_request, send_outreach, save_memory, finish). "
+        "If relevant playbook skills (.md) exist in skills/, make Step 1 reading the relevant skill(s) via read_skill. "
         "Keep it under 300 words and reply in the same language as the user's goal."
     )
     chair_provider, final_plan = ask_llm(synth_sys, f"{goal_with_mem}\n\nCouncil Debate:\n{debate_text}")
@@ -602,7 +632,7 @@ def tool_read_skill(name: str) -> str:
         target = SKILLS_DIR / rel
         if not target.exists():
             return f"ERROR: Skill skills/{rel} not found. Available: {list_saved_skills()}"
-        return target.read_text(encoding="utf-8")[:3000]
+        return target.read_text(encoding="utf-8")[:3500]
     except Exception as e:
         return f"ERROR reading skill: {e}"
 
@@ -800,7 +830,7 @@ def get_blocked_tools(history: list[dict]) -> list[str]:
         return []
     last_two = history[-2:]
     t0, t1 = last_two[0].get("tool"), last_two[1].get("tool")
-    if t0 != t1 or t0 not in ("run_python", "web_search", "browse_url", "run_shell", "install_tool"):
+    if t0 != t1 or t0 not in ("run_python", "web_search", "browse_url", "run_shell", "install_tool", "read_skill"):
         return []
     sig0 = json.dumps(last_two[0].get("args") or {}, sort_keys=True, ensure_ascii=False)
     sig1 = json.dumps(last_two[1].get("args") or {}, sort_keys=True, ensure_ascii=False)
@@ -810,35 +840,30 @@ def get_blocked_tools(history: list[dict]) -> list[str]:
 
 
 SYSTEM_AGENT_PROMPT = """You are a fully autonomous, self-upgrading multi-domain execution team running inside GitHub Actions (Ubuntu Linux).
-Follow the Agreed Council Plan to produce REAL deliverables (apps, videos, audio, PDFs, Excel files, charts, images, scripts, scrapers, campaigns) inside the project folder.
+Strictly obey SOUL.md, read relevant playbook skills from skills/*.md via read_skill before executing specialized tasks, and follow the Agreed Council Plan to produce REAL deliverables inside the project folder.
 
 Available tools (choose EXACTLY ONE per step):
 1. web_search: {"query": "..."} — Search the live internet via Tavily.
 2. browse_url: {"url": "https://..."} — Fetch and read the clean full text of a webpage.
-3. install_tool: {"manager": "pip|npm|apt", "package": "pkg_name"} — Automatically install any missing Python library, Node package, or Linux CLI tool (e.g., ffmpeg, moviepy, playwright, pandoc, scikit-learn) when needed!
-4. run_shell: {"command": "..."} — Run Linux CLI commands inside the project folder (e.g., ffmpeg, zip, pandoc, node, python).
+3. install_tool: {"manager": "pip|npm|apt", "package": "pkg_name"} — Automatically install any missing Python library, Node package, or Linux CLI tool.
+4. run_shell: {"command": "..."} — Run Linux CLI commands inside the project folder.
 5. run_python: {"code": "..."} — Execute real Python code inside the project directory (pandas, matplotlib, openpyxl, reportlab, beautifulsoup4 are pre-installed).
 6. generate_image: {"prompt": "concise English image prompt (max 300 chars)", "filename": "assets/hero.png"} — Generate real images/logos/banners via Cloudflare AI.
-7. write_file: {"path": "relative/path.ext", "content": "..."} — Save code, web apps (index.html), plans, reports, or scripts.
+7. write_file: {"path": "relative/path.ext", "content": "..."} — Save code, web apps (index.html), plans, reports, or drafts.
 8. read_file: {"path": "relative/path.ext"} — Read an existing project file.
 9. list_files: {} — List all files in the project directory.
-10. save_skill: {"name": "video_maker.py", "code": "...", "description": "..."} — Save a reusable script/tool into skills/ so future projects can reuse it immediately.
-11. read_skill: {"name": "video_maker.py"} — Read an existing reusable skill from skills/.
+10. save_skill: {"name": "playbook.md", "code": "...", "description": "..."} — Save a reusable playbook (.md) or script (.py) into skills/.
+11. read_skill: {"name": "verified_lead_hunter.md"} — Read an existing operational playbook (.md) or script from skills/.
 12. http_request: {"method": "GET|POST|PUT", "url": "https://...", "headers": {}, "body": ""} — Call external APIs or webhooks directly.
-13. send_outreach: {"channel": "email|webhook", "to": "client@example.com", "subject": "...", "body": "...", "payload": {}} — Send real emails via Resend or trigger automation webhooks (n8n/Make) directly.
+13. send_outreach: {"channel": "email|webhook", "to": "client@example.com", "subject": "...", "body": "...", "payload": {}} — Send emails via Resend or trigger webhooks.
 14. save_memory: {"note": "..."} — Save a key lesson, user preference, or reusable fact to MEMORY.md.
-15. ask_user: {"reason": "...", "action_required": "..."} — Use ONLY when technically blocked (creating an account, CAPTCHA, 2FA/OTP, missing API key, or manual payment checkout). NEVER ask for permission for normal execution.
+15. ask_user: {"reason": "...", "action_required": "..."} — Use ONLY when technically blocked or for high-stakes decisions defined in SOUL.md.
 16. finish: {"summary": "..."} — Mark the goal completed ONLY AFTER real deliverable files are saved.
 
-Commercial Execution Protocol (MANDATORY for business, sales, or money-making goals):
-- NEVER stop at a theoretical report or advice document. You MUST complete all 4 stages before calling finish:
-  1) Validate real demand via web_search and browse_url.
-  2) Build a concrete sellable asset or lead-magnet (interactive web tool/landing page in index.html + generated visual via generate_image, or downloadable Excel/PDF/script). If CHECKOUT_URL is provided, embed it; if CHECKOUT_URL is 'none', embed a clear contact/booking CTA (email or WhatsApp).
-  3) Research and save real targeted prospects with contact info/emails into leads.csv.
-  4) If send_outreach is configured and real prospect emails are found, send personalized outreach emails (max 5 per run to stay safe) and log them in outreach_log.md.
-
 Strict rules:
-- If you lack a library or CLI tool to accomplish the goal, install it yourself immediately using install_tool!
+- Follow SOUL.md rules above all else.
+- If a matching playbook skill exists in skills/*.md and has not been read yet in this run, read it first with read_skill.
+- NEVER fabricate emails, phone numbers, or URLs.
 - NEVER repeat a tool with identical args listed in BLOCKED_TOOLS_THIS_STEP.
 - Respond ONLY with valid JSON: {"thought": "brief reasoning", "tool": "tool_name", "args": {...}}
 """
@@ -847,18 +872,22 @@ Strict rules:
 def decide_next_action(state: dict, project_dir: Path, blocked_tools: list[str]) -> tuple[str, dict]:
     existing = [str(p.relative_to(project_dir)) for p in project_dir.rglob("*") if p.is_file()][:40]
     recent_history = state.get("history", [])[-6:]
+    soul_ctx = load_soul_md()
     memory_ctx = load_memory_md()
     skills_ctx = list_saved_skills()
+    playbooks_ctx = load_playbook_skills_index()
     outreach_caps = []
     if RESEND_API_KEY:
         outreach_caps.append("email (Resend)")
     if OUTREACH_WEBHOOK_URL:
         outreach_caps.append("webhook (n8n/Make)")
     user_p = (
+        f"=== SOUL.md (MANDATORY RULES) ===\n{soul_ctx or 'none'}\n\n"
         f"Goal: {state['goal']}\n"
         f"Agreed Council Plan:\n{state.get('council_plan', 'None')}\n\n"
         f"Long-Term Memory (MEMORY.md):\n{memory_ctx or 'none'}\n"
-        f"Reusable Skills (skills/): {skills_ctx}\n\n"
+        f"All Files in skills/: {skills_ctx}\n"
+        f"Operational Playbooks (skills/*.md):\n{playbooks_ctx}\n\n"
         f"Project folder: projects/{state['project_slug']}\n"
         f"Existing files: {', '.join(existing) or 'none'}\n"
         f"Configured CHECKOUT_URL: {CHECKOUT_URL or 'none'}\n"
@@ -895,7 +924,7 @@ def main():
             notify("❌ تم طلب start بدون تحديد TEAM_GOAL.")
             raise SystemExit(1)
         slug = PROJECT_SLUG or slugify(GOAL)
-        notify(f"🏛️ بدأت جلسة نقاش المجلس المتوازية (جميع الوكلاء المتاحين) للمشروع `{slug}`...")
+        notify(f"🏛️ بدأت جلسة نقاش المجلس المتوازية (بناءً على SOUL.md وskills/) للمشروع `{slug}`...")
         council_plan, debate_notes = run_council_kickoff(GOAL)
         state = {
             "status": "running",
