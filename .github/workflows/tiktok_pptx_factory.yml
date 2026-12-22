@@ -97,6 +97,7 @@ jobs:
             git add pptx_studio/studio_log.json
             if ! git diff --cached --quiet; then
               git commit -m "Update TikTok PPTX studio log"
+              git pull --rebase origin main
               git push
             fi
           fi
