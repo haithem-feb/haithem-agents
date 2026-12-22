@@ -247,22 +247,25 @@ def call_openai_compat(url: str, api_key: str, model: str, system_prompt: str, u
     return res["choices"][0]["message"]["content"]
 
 
-def call_gemini(system_prompt: str, user_prompt: str) -> str:
+def call_gemini(system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
     model_name = resolve_gemini_model()
     url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={KEYS['gemini']}"
+    gen_cfg = {"temperature": 0.2, "maxOutputTokens": 6144}
+    if json_mode:
+        gen_cfg["responseMimeType"] = "application/json"
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"parts": [{"text": user_prompt}]}],
-        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 6144},
+        "generationConfig": gen_cfg,
     }
     res = http_post_json(url, HEADERS_BASE, payload)
     return res["candidates"][0]["content"]["parts"][0]["text"]
 
 
-def get_providers():
+def get_providers(json_mode: bool = False):
     providers = []
     if KEYS["gemini"]:
-        providers.append(("Gemini", call_gemini))
+        providers.append(("Gemini", lambda s, u: call_gemini(s, u, json_mode=json_mode)))
     if KEYS["groq"]:
         providers.append((
             "Groq",
@@ -350,7 +353,7 @@ def get_providers():
 
 
 def ask_llm(system_prompt: str, user_prompt: str) -> tuple[str, str]:
-    providers = get_providers()
+    providers = get_providers(json_mode=False)
     if not providers:
         raise RuntimeError("No LLM API keys configured")
 
@@ -374,9 +377,39 @@ def ask_llm(system_prompt: str, user_prompt: str) -> tuple[str, str]:
     raise RuntimeError(last_err or "All LLM providers failed")
 
 
+def ask_llm_json(system_prompt: str, user_prompt: str) -> tuple[str, dict]:
+    providers = get_providers(json_mode=True)
+    if not providers:
+        raise RuntimeError("No LLM API keys configured")
+
+    quota_hits = 0
+    last_err = None
+    for name, fn in providers:
+        try:
+            out = fn(system_prompt, user_prompt)
+            if not out or not out.strip():
+                last_err = f"{name}: Empty output"
+                continue
+            parsed = extract_json_block(out.strip())
+            if isinstance(parsed, dict) and parsed.get("tool"):
+                return name, parsed
+            last_err = f"{name}: JSON missing 'tool' field"
+        except QuotaPausedError:
+            quota_hits += 1
+            last_err = f"{name}: HTTP 429"
+            continue
+        except Exception as e:
+            last_err = f"{name}: {e}"
+            continue
+
+    if quota_hits == len(providers):
+        raise QuotaPausedError("All configured providers returned HTTP 429")
+    raise RuntimeError(last_err or "All LLM providers failed to return valid JSON")
+
+
 # ================= جلسة المجلس المتوازية =================
 def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
-    providers = get_providers()
+    providers = get_providers(json_mode=False)
     if not providers:
         raise RuntimeError("No LLM API keys configured")
 
@@ -577,7 +610,8 @@ def tool_read_skill(name: str) -> str:
 def tool_generate_image(project_dir: Path, prompt: str, filename: str) -> str:
     if not (KEYS["cf_token"] and KEYS["cf_account"]):
         return "ERROR: CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not configured."
-    if not prompt.strip():
+    clean_prompt = re.sub(r"\s+", " ", str(prompt or "")).strip()[:500]
+    if not clean_prompt:
         return "ERROR: Image prompt is empty."
     rel = sanitize_rel_path(filename or "assets/generated.png")
     if not rel.lower().endswith((".png", ".jpg", ".jpeg")):
@@ -585,30 +619,43 @@ def tool_generate_image(project_dir: Path, prompt: str, filename: str) -> str:
     target = project_dir / rel
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    url = f"https://api.cloudflare.com/client/v4/accounts/{KEYS['cf_account']}/ai/run/@cf/black-forest-labs/flux-1-schnell"
     headers = {
         "Authorization": f"Bearer {KEYS['cf_token']}",
         "Content-Type": "application/json",
         "User-Agent": HEADERS_BASE["User-Agent"],
     }
-    data = json.dumps({"prompt": prompt.strip(), "num_steps": 4}).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=60) as res:
-            raw = res.read()
-            ctype = (res.headers.get("Content-Type") or "").lower()
-        if "application/json" in ctype or raw.lstrip().startswith(b"{"):
-            parsed = json.loads(raw.decode("utf-8", errors="ignore"))
-            b64_img = parsed.get("result", {}).get("image")
-            if not b64_img:
-                return f"ERROR: Unexpected Cloudflare image response: {str(parsed)[:300]}"
-            img_bytes = base64.b64decode(b64_img)
-        else:
-            img_bytes = raw
-        target.write_bytes(img_bytes)
-        return f"Generated image saved to {rel} ({len(img_bytes)} bytes)."
-    except Exception as e:
-        return f"ERROR generating image: {e}"
+    models = [
+        "@cf/black-forest-labs/flux-1-schnell",
+        "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+    ]
+    last_err = "Unknown error"
+    for model in models:
+        url = f"https://api.cloudflare.com/client/v4/accounts/{KEYS['cf_account']}/ai/run/{model}"
+        data = json.dumps({"prompt": clean_prompt}).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as res:
+                raw = res.read()
+                ctype = (res.headers.get("Content-Type") or "").lower()
+            if "application/json" in ctype or raw.lstrip().startswith(b"{"):
+                parsed = json.loads(raw.decode("utf-8", errors="ignore"))
+                b64_img = parsed.get("result", {}).get("image")
+                if not b64_img:
+                    last_err = f"{model}: Unexpected JSON {str(parsed)[:200]}"
+                    continue
+                img_bytes = base64.b64decode(b64_img)
+            else:
+                img_bytes = raw
+            target.write_bytes(img_bytes)
+            return f"Generated image ({model}) saved to {rel} ({len(img_bytes)} bytes)."
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="ignore")[:250]
+            last_err = f"{model}: HTTP {e.code} {err_body}"
+            continue
+        except Exception as e:
+            last_err = f"{model}: {e}"
+            continue
+    return f"ERROR generating image: {last_err}"
 
 
 def tool_run_python(project_dir: Path, code: str) -> str:
@@ -766,7 +813,7 @@ Available tools (choose EXACTLY ONE per step):
 3. install_tool: {"manager": "pip|npm|apt", "package": "pkg_name"} — Automatically install any missing Python library, Node package, or Linux CLI tool (e.g., ffmpeg, moviepy, playwright, pandoc, scikit-learn) when needed!
 4. run_shell: {"command": "..."} — Run Linux CLI commands inside the project folder (e.g., ffmpeg, zip, pandoc, node, python).
 5. run_python: {"code": "..."} — Execute real Python code inside the project directory (pandas, matplotlib, openpyxl, reportlab, beautifulsoup4 are pre-installed).
-6. generate_image: {"prompt": "detailed English image prompt", "filename": "assets/hero.png"} — Generate real images/logos/banners via Cloudflare Flux AI.
+6. generate_image: {"prompt": "concise English image prompt (max 300 chars)", "filename": "assets/hero.png"} — Generate real images/logos/banners via Cloudflare AI.
 7. write_file: {"path": "relative/path.ext", "content": "..."} — Save code, web apps (index.html), plans, reports, or scripts.
 8. read_file: {"path": "relative/path.ext"} — Read an existing project file.
 9. list_files: {} — List all files in the project directory.
@@ -817,8 +864,7 @@ def decide_next_action(state: dict, project_dir: Path, blocked_tools: list[str])
         f"Recent steps & observations:\n{json.dumps(recent_history, ensure_ascii=False, indent=2)}\n\n"
         "Choose the single best next tool call as JSON. If deliverables are ready, call finish."
     )
-    provider, raw = ask_llm(SYSTEM_AGENT_PROMPT, user_p)
-    return provider, extract_json_block(raw)
+    return ask_llm_json(SYSTEM_AGENT_PROMPT, user_p)
 
 
 def main():
