@@ -22,9 +22,9 @@ on:
         required: false
         default: ""
       max_steps:
-        description: "Max file tasks per run"
+        description: "Max action steps per run"
         required: false
-        default: "4"
+        default: "5"
       chat_id:
         description: "Telegram chat id"
         required: false
@@ -51,9 +51,10 @@ jobs:
           TEAM_GOAL: ${{ github.event.inputs.goal || '' }}
           TEAM_PROJECT_SLUG: ${{ github.event.inputs.project_slug || '' }}
           TEAM_USER_REPLY: ${{ github.event.inputs.user_reply || '' }}
-          TEAM_MAX_STEPS: ${{ github.event.inputs.max_steps || '4' }}
+          TEAM_MAX_STEPS: ${{ github.event.inputs.max_steps || '5' }}
           TELEGRAM_CHAT_ID: ${{ github.event.inputs.chat_id || secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
