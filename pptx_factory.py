@@ -862,12 +862,10 @@ def compose_tiktok_frame(slide_img_path: Path, hook_text: str, slide_idx: int, t
 
 
 def fetch_auto_music(query: str, work_dir: Path) -> Path | None:
-    # 1) إذا وُجدت مقاطع محلية في assets/music/
     local_tracks = list(MUSIC_DIR.glob("*.mp3")) if MUSIC_DIR.exists() else []
     if local_tracks:
         return random.choice(local_tracks)
 
-    # 2) تحميل تلقائي من SoundCloud عبر yt-dlp بدون أي تدخل
     out_mp3 = work_dir / "auto_bgm.mp3"
     search_term = (query or "").strip() or random.choice([
         "chill phonk instrumental beat",
@@ -947,9 +945,31 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
 
 
 # ================= الوكيل 4: النشر التلقائي على TikTok عبر Zernio API =================
+def get_zernio_tiktok_account_id() -> str:
+    if ZERNIO_ACCOUNT_ID:
+        return ZERNIO_ACCOUNT_ID
+    try:
+        req = urllib.request.Request(
+            "https://api.zernio.com/v1/accounts",
+            headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(req, timeout=25) as res:
+            data = json.loads(res.read().decode("utf-8", errors="ignore"))
+        accounts = data if isinstance(data, list) else (data.get("accounts") or data.get("data") or [])
+        for acc in accounts:
+            if str(acc.get("platform", "")).lower() == "tiktok":
+                return str(acc.get("_id") or acc.get("id") or acc.get("accountId") or "").strip()
+    except Exception as e:
+        print(f"[ZERNIO_ACC_ERR] {e}")
+    return ""
+
+
 def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
-    if not (ZERNIO_API_KEY and ZERNIO_ACCOUNT_ID):
-        return "لم يُفعّل بعد (أضف ZERNIO_API_KEY وZERNIO_ACCOUNT_ID في Secrets)"
+    if not ZERNIO_API_KEY:
+        return "لم يُفعّل بعد (أضف ZERNIO_API_KEY في Secrets)"
+    account_id = get_zernio_tiktok_account_id()
+    if not account_id:
+        return "لم يتم العثور على حساب TikTok مرتبط في Zernio"
     try:
         upload_out = subprocess.check_output(
             [
@@ -965,7 +985,7 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
             return f"فشل رفع الفيديو: {upload_out[:120]}"
 
         payload = {
-            "accountId": ZERNIO_ACCOUNT_ID,
+            "accountId": account_id,
             "platform": "tiktok",
             "mediaUrls": [media_url],
             "caption": caption[:2000],
