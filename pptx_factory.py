@@ -48,6 +48,13 @@ OUTPUT_ROOT = Path("pptx_studio")
 LOG_FILE = OUTPUT_ROOT / "studio_log.json"
 MUSIC_DIR = Path("assets/music")
 
+DESIGN_PLAYBOOK = """GRAPHIC DESIGN PLAYBOOK (STRICT):
+1. Visual Hierarchy: Every slide must have ONE clear focal point (a big KPI, a clean chart, a bold quote, or a framed visual). Never compete for attention.
+2. 40% Whitespace Rule: Keep text ultra-concise (max 10 words per card/bullet, max 6 words per heading). Let the slide breathe.
+3. Action Titles: Chart and data slides must use insight-driven titles (state the takeaway, e.g., 'Usage grew 64% in 2 years', not a generic label).
+4. Text-to-Visual Conversion: Never output paragraphs. Convert concepts into bento_grid, kpi_cards, timelines, comparison_table, or big_quote.
+5. Strict Anti-Repetition: Never use the same layout twice in a row. Keep visual pacing dynamic across the deck."""
+
 THEMES = [
     {
         "name": "Obsidian Cyan",
@@ -72,6 +79,18 @@ THEMES = [
         "palette_prompt": "deep dark pine green #071F1A and crisp mint emerald #10B981 accents, modern clean tech aesthetic",
         "bg": (7, 31, 26), "card": (14, 52, 44), "accent": (16, 185, 129), "accent2": (52, 211, 153),
         "text": (240, 253, 250), "muted": (153, 246, 228),
+    },
+    {
+        "name": "Royal Slate Violet",
+        "palette_prompt": "deep obsidian indigo #111026 and luminous soft violet #A78BFA accents, futuristic minimalist editorial style",
+        "bg": (17, 16, 38), "card": (30, 27, 64), "accent": (167, 139, 250), "accent2": (196, 181, 253),
+        "text": (248, 250, 252), "muted": (165, 180, 252),
+    },
+    {
+        "name": "Warm Sand Terracotta",
+        "palette_prompt": "warm minimalist sand #FBF8F3 background, rich terracotta #D95D39 and deep charcoal accents, magazine editorial aesthetic",
+        "bg": (251, 248, 243), "card": (255, 255, 255), "accent": (217, 93, 57), "accent2": (41, 37, 36),
+        "text": (28, 25, 23), "muted": (120, 113, 108),
     },
 ]
 
@@ -201,7 +220,7 @@ def ask_llm_json(prompt: str) -> dict:
                 url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={GEMINI_API_KEY}"
                 payload = {
                     "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.65, "responseMimeType": "application/json"},
+                    "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
                 }
                 req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=ua)
                 with urllib.request.urlopen(req, timeout=90) as res:
@@ -228,7 +247,7 @@ def ask_llm_json(prompt: str) -> dict:
         try:
             req = urllib.request.Request(
                 "https://api.groq.com/openai/v1/chat/completions",
-                data=json.dumps({"model": groq_model, "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}], "temperature": 0.65}).encode(),
+                data=json.dumps({"model": groq_model, "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}], "temperature": 0.7}).encode(),
                 headers=dict(ua, Authorization=f"Bearer {GROQ_API_KEY}"),
             )
             with urllib.request.urlopen(req, timeout=75) as res:
@@ -241,7 +260,7 @@ def ask_llm_json(prompt: str) -> dict:
         try:
             req = urllib.request.Request(
                 f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions",
-                data=json.dumps({"model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}], "temperature": 0.65}).encode(),
+                data=json.dumps({"model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}], "temperature": 0.7}).encode(),
                 headers=dict(ua, Authorization=f"Bearer {CF_API_TOKEN}"),
             )
             with urllib.request.urlopen(req, timeout=75) as res:
@@ -310,7 +329,7 @@ def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path 
             ax.spines[spine].set_color(txt_hex)
             ax.spines[spine].set_alpha(0.4)
 
-        title_str = shape_for_matplotlib(str(chart_data.get("title", ""))[:42])
+        title_str = shape_for_matplotlib(str(chart_data.get("title", ""))[:46])
         if fp:
             ax.set_title(title_str, color=txt_hex, fontproperties=fp, fontsize=14, pad=14)
         else:
@@ -351,7 +370,7 @@ Analyze these live trend & competitor findings:
 Target presentation language: {lang}
 Avoid repeating these topics: {avoid}
 
-Choose a SPECIFIC, high-interest university/business topic students actually present (e.g., AI in Healthcare, FinTech in North Africa, Renewable Energy Transition, E-commerce Consumer Psychology, Cybersecurity Threats 2026) — avoid generic boring titles.
+Choose a SPECIFIC, high-interest university/business topic students actually present (e.g., AI in Healthcare, FinTech in North Africa, Renewable Energy Transition, E-commerce Consumer Psychology, Cybersecurity Threats 2026, Digital Banking Transformation) — avoid generic boring titles.
 Return strictly valid JSON:
 {{
   "chosen_topic": "Specific compelling topic in {lang}",
@@ -364,23 +383,31 @@ Return strictly valid JSON:
 
 
 # ================= الوكيل 1: Creative Director =================
-def agent_creative_director(trend_brief: dict, pages: int) -> dict:
+def pick_non_repeating_theme(last_theme_name: str) -> dict:
+    pool = [t for t in THEMES if t["name"] != last_theme_name] or THEMES
+    return random.choice(pool)
+
+
+def agent_creative_director(trend_brief: dict, pages: int, last_theme_name: str = "") -> dict:
     lang = trend_brief["language"]
     topic = trend_brief["chosen_topic"]
-    theme = random.choice(THEMES)
+    theme = pick_non_repeating_theme(last_theme_name)
     research_facts, refs = tavily_search(f"{topic} statistics 2025 2026 report", max_results=4)
     content_slides_count = max(4, pages - 2)
 
     prompt = f"""You are the Lead Presentation Designer & Copywriter at a top agency.
 Topic: {topic}
 Language: {lang}
+Visual Art Direction: {theme['name']}
 Verified Facts & Real Numbers (use these, never invent fake stats):
 {research_facts}
+
+{DESIGN_PLAYBOOK}
 
 ANTI-AI WRITING RULES (STRICT):
 - Write like a sharp human strategist, NOT a chatbot.
 - NEVER use clichés like "تطور ملحوظ", "نموذج ريادي", "في ظل التطور المتسارع", "الابتكار المستدام", "In today's fast-paced world".
-- Every card/bullet must state a concrete fact, mechanism, or specific takeaway (MAX 11 words per item).
+- Every card/bullet must state a concrete fact, mechanism, or specific takeaway (MAX 10 words per item).
 - Every slide heading: MAX 6 words.
 
 Return strictly valid JSON:
@@ -393,19 +420,21 @@ Return strictly valid JSON:
   "tiktok_caption": "Natural short Arabic/Darja TikTok caption (2 lines) mentioning 1000 دج for 10 slides (+200 دج per 5 extra slides) and CTA to DM 'عرض' or click Bio link, plus 4 hashtags",
   "slides": [
     {{
-      "layout": "cards_grid | image_split | kpi_cards | chart | timeline | two_column",
-      "heading": "Max 6 words",
+      "layout": "bento_grid | cards_grid | image_split | kpi_cards | chart | timeline | two_column | big_quote | comparison_table",
+      "heading": "Max 6 words (use action/insight title for data slides)",
       "cards": [{{"title": "3 words", "body": "max 10 words"}}, {{"title": "3 words", "body": "max 10 words"}}, {{"title": "3 words", "body": "max 10 words"}}],
-      "bullets": ["max 11 words", "max 11 words", "max 11 words"],
+      "bullets": ["max 10 words", "max 10 words", "max 10 words"],
       "image_prompt": "Clean visual prompt in English (for image_split)",
       "kpis": [{{"value": "74%", "label": "short label"}}, {{"value": "3.2x", "label": "short label"}}, {{"value": "2026", "label": "short label"}}],
-      "chart": {{"title": "Short chart title", "labels": ["A", "B", "C", "D"], "values": [22, 48, 67, 89]}},
+      "chart": {{"title": "Insight-driven short chart title", "labels": ["A", "B", "C", "D"], "values": [22, 48, 67, 89]}},
       "left_col": {{"title": "Column 1 title", "items": ["item 1", "item 2", "item 3"]}},
-      "right_col": {{"title": "Column 2 title", "items": ["item 1", "item 2", "item 3"]}}
+      "right_col": {{"title": "Column 2 title", "items": ["item 1", "item 2", "item 3"]}},
+      "quote": {{"text": "Powerful 1-sentence key insight (max 16 words)", "author": "Short source or role"}},
+      "table": {{"headers": ["Criteria", "Option A", "Option B"], "rows": [["Speed", "High", "Low"], ["Cost", "Optimal", "High"], ["Impact", "92%", "48%"]]}}
     }}
   ]
 }}
-Generate exactly {content_slides_count} content slides. Vary layouts across ALL slides — NEVER repeat the same layout twice in a row. Must include: cards_grid, image_split, kpi_cards, chart, timeline, and two_column."""
+Generate exactly {content_slides_count} content slides. NEVER repeat the same layout twice in a row. Mix modern layouts including bento_grid, kpi_cards, chart, image_split, big_quote, comparison_table, and timeline."""
     plan = ask_llm_json(prompt)
     plan["theme"] = theme
     plan["references"] = refs
@@ -480,6 +509,12 @@ def add_rounded_card(slide, x, y, w, h, fill_rgb, border_rgb=None):
     return shp
 
 
+def add_framed_picture(slide, img_path: Path, x, y, w, h, card_rgb, acc_rgb):
+    frame = add_rounded_card(slide, x - Inches(0.1), y - Inches(0.1), w + Inches(0.2), h + Inches(0.2), card_rgb, acc_rgb)
+    pic = slide.shapes.add_picture(str(img_path), x, y, width=w, height=h)
+    return [frame.shape_id, pic.shape_id]
+
+
 def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -511,10 +546,9 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
 
     cover_img = generate_cf_image(plan.get("cover_image_prompt", ""), theme, work_dir / "cover.png")
     if cover_img and cover_img.exists():
-        img_x = Inches(0.6) if is_rtl else Inches(7.2)
-        pic = s0.shapes.add_picture(str(cover_img), img_x, Inches(1.0), width=Inches(5.5), height=Inches(5.5))
-        anim_ids.append(pic.shape_id)
-        txt_x, txt_w = (Inches(6.5), Inches(6.1)) if is_rtl else (Inches(0.8), Inches(6.1))
+        img_x = Inches(0.7) if is_rtl else Inches(7.2)
+        anim_ids.extend(add_framed_picture(s0, cover_img, img_x, Inches(1.1), Inches(5.3), Inches(5.3), card_rgb, acc_rgb))
+        txt_x, txt_w = (Inches(6.5), Inches(6.1)) if is_rtl else (Inches(0.8), Inches(6.0))
     else:
         txt_x, txt_w = Inches(1.0), Inches(11.3)
 
@@ -552,6 +586,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
 
     # 2) شرائح المحتوى
     img_budget = 2
+    prev_layout = ""
     for idx, sl in enumerate(plan.get("slides", []), start=2):
         slide = prs.slides.add_slide(blank)
         slide.background.fill.solid()
@@ -582,10 +617,139 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         s_anim.append(htb.shape_id)
 
         layout = sl.get("layout", "cards_grid")
+        if layout == prev_layout:
+            layout = "bento_grid" if layout != "bento_grid" else "cards_grid"
+        prev_layout = layout
+
         cards = sl.get("cards") or [{"title": f"0{i+1}", "body": b} for i, b in enumerate((sl.get("bullets") or [])[:3])]
         bullets = [str(b)[:105] for b in (sl.get("bullets") or [])[:3]]
+        rendered = False
 
-        if layout == "kpi_cards" and sl.get("kpis"):
+        if layout == "bento_grid" and len(cards) >= 3:
+            hero_x = Inches(7.1) if is_rtl else Inches(0.8)
+            side_x = Inches(0.8) if is_rtl else Inches(6.55)
+            # البطاقة الرئيسية الكبيرة (Hero Bento)
+            hc = add_rounded_card(slide, hero_x, Inches(1.65), Inches(5.45), Inches(5.05), card_rgb, acc_rgb)
+            ht = slide.shapes.add_textbox(hero_x + Inches(0.4), Inches(2.15), Inches(4.65), Inches(4.1))
+            htf = ht.text_frame
+            htf.word_wrap = True
+            hp1 = htf.paragraphs[0]
+            hp1.text = "01"
+            hp1.font.name = "DejaVu Sans"
+            hp1.font.size = Pt(34)
+            hp1.font.bold = True
+            hp1.font.color.rgb = acc_rgb
+            set_rtl(hp1, is_rtl)
+            hp2 = htf.add_paragraph()
+            hp2.text = str(cards[0].get("title", ""))[:40]
+            hp2.font.name = font_name
+            hp2.font.size = Pt(24)
+            hp2.font.bold = True
+            hp2.font.color.rgb = txt_rgb
+            hp2.space_before = Pt(14)
+            set_rtl(hp2, is_rtl)
+            hp3 = htf.add_paragraph()
+            hp3.text = str(cards[0].get("body", ""))[:110]
+            hp3.font.name = font_name
+            hp3.font.size = Pt(17)
+            hp3.font.color.rgb = mut_rgb
+            hp3.space_before = Pt(14)
+            set_rtl(hp3, is_rtl)
+            s_anim.extend([hc.shape_id, ht.shape_id])
+
+            # البطاقتان الجانبيتان
+            for j, item in enumerate(cards[1:3]):
+                cy = Inches(1.65 + j * 2.68)
+                sc = add_rounded_card(slide, side_x, cy, Inches(5.98), Inches(2.38), card_rgb)
+                st = slide.shapes.add_textbox(side_x + Inches(0.35), cy + Inches(0.28), Inches(5.28), Inches(1.85))
+                stf = st.text_frame
+                stf.word_wrap = True
+                sp1 = stf.paragraphs[0]
+                sp1.text = str(item.get("title", ""))[:40]
+                sp1.font.name = font_name
+                sp1.font.size = Pt(20)
+                sp1.font.bold = True
+                sp1.font.color.rgb = acc_rgb
+                set_rtl(sp1, is_rtl)
+                sp2 = stf.add_paragraph()
+                sp2.text = str(item.get("body", ""))[:100]
+                sp2.font.name = font_name
+                sp2.font.size = Pt(16)
+                sp2.font.color.rgb = txt_rgb
+                sp2.space_before = Pt(10)
+                set_rtl(sp2, is_rtl)
+                s_anim.extend([sc.shape_id, st.shape_id])
+            rendered = True
+
+        elif layout == "big_quote" and sl.get("quote") and sl["quote"].get("text"):
+            qc = add_rounded_card(slide, Inches(1.2), Inches(1.85), Inches(10.93), Inches(4.5), card_rgb, acc_rgb)
+            qtb = slide.shapes.add_textbox(Inches(1.7), Inches(2.15), Inches(9.93), Inches(3.9))
+            qtf = qtb.text_frame
+            qtf.word_wrap = True
+            qm = qtf.paragraphs[0]
+            qm.text = "“"
+            qm.font.name = "DejaVu Sans"
+            qm.font.size = Pt(58)
+            qm.font.bold = True
+            qm.font.color.rgb = acc_rgb
+            qm.alignment = PP_ALIGN.CENTER
+
+            qt = qtf.add_paragraph()
+            q_str = str(sl["quote"].get("text", ""))[:125]
+            qt.text = q_str
+            qt.font.name = font_name
+            qt.font.size = Pt(fit_pt(q_str, 28, 70))
+            qt.font.bold = True
+            qt.font.color.rgb = txt_rgb
+            set_rtl(qt, is_rtl, center=True)
+
+            qa = qtf.add_paragraph()
+            qa.text = f"— {str(sl['quote'].get('author', '2026 Insight'))[:50]}"
+            qa.font.name = font_name
+            qa.font.size = Pt(16)
+            qa.font.color.rgb = acc_rgb
+            qa.space_before = Pt(18)
+            set_rtl(qa, is_rtl, center=True)
+            s_anim.extend([qc.shape_id, qtb.shape_id])
+            rendered = True
+
+        elif layout == "comparison_table" and sl.get("table") and sl["table"].get("rows"):
+            tbl_data = sl["table"]
+            headers = (tbl_data.get("headers") or ["Criteria", "Option A", "Option B"])[:3]
+            rows = (tbl_data.get("rows") or [])[:4]
+            if is_rtl:
+                headers = list(reversed(headers))
+                rows = [list(reversed(r[:3])) for r in rows]
+            n_rows = len(rows) + 1
+            n_cols = len(headers)
+            table_shape = slide.shapes.add_table(n_rows, n_cols, Inches(0.8), Inches(1.75), Inches(11.73), Inches(4.8))
+            table = table_shape.table
+            for c_i, h_val in enumerate(headers):
+                cell = table.cell(0, c_i)
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = acc_rgb
+                cp = cell.text_frame.paragraphs[0]
+                cp.text = str(h_val)[:28]
+                cp.font.name = font_name
+                cp.font.size = Pt(18)
+                cp.font.bold = True
+                cp.font.color.rgb = bg_rgb
+                set_rtl(cp, is_rtl, center=True)
+            for r_i, r_vals in enumerate(rows, start=1):
+                for c_i in range(n_cols):
+                    cell = table.cell(r_i, c_i)
+                    cell.fill.solid()
+                    cell.fill.fore_color.rgb = card_rgb if r_i % 2 == 1 else bg_rgb
+                    cp = cell.text_frame.paragraphs[0]
+                    cp.text = str(r_vals[c_i] if c_i < len(r_vals) else "")[:34]
+                    cp.font.name = font_name
+                    cp.font.size = Pt(16)
+                    cp.font.color.rgb = txt_rgb
+                    set_rtl(cp, is_rtl, center=True)
+            s_anim.append(table_shape.shape_id)
+            rendered = True
+
+        elif layout == "kpi_cards" and sl.get("kpis"):
             for k_i, kpi in enumerate(sl["kpis"][:3]):
                 cx = Inches(0.8 + k_i * 4.05)
                 card = add_rounded_card(slide, cx, Inches(1.85), Inches(3.65), Inches(4.4), card_rgb, acc_rgb)
@@ -613,6 +777,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 lp.space_before = Pt(18)
                 set_rtl(lp, is_rtl, center=True)
                 s_anim.extend([card.shape_id, ktb.shape_id])
+            rendered = True
 
         elif layout == "timeline" and cards:
             bar_line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1.5), Inches(2.55), Inches(10.3), Inches(0.06))
@@ -655,6 +820,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 p2.space_before = Pt(12)
                 set_rtl(p2, is_rtl, center=True)
                 s_anim.extend([dot.shape_id, c.shape_id])
+            rendered = True
 
         elif layout == "two_column" and sl.get("left_col") and sl.get("right_col"):
             cols = [sl["right_col"], sl["left_col"]] if is_rtl else [sl["left_col"], sl["right_col"]]
@@ -680,6 +846,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                     pi.space_before = Pt(16)
                     set_rtl(pi, is_rtl)
                 s_anim.extend([c.shape_id, ctb.shape_id])
+            rendered = True
 
         elif layout == "chart" and sl.get("chart"):
             chart_img = generate_chart_image(sl["chart"], theme, work_dir / f"chart_{idx}.png")
@@ -702,19 +869,19 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 bp.space_after = Pt(16)
                 set_rtl(bp, is_rtl)
             s_anim.append(btb.shape_id)
+            rendered = True
 
         elif layout == "image_split" and img_budget > 0:
             img_budget -= 1
             sl_img = generate_cf_image(sl.get("image_prompt", plan.get("title", "")), theme, work_dir / f"slide_{idx}.png")
             if sl_img and sl_img.exists():
-                img_x = Inches(0.8) if is_rtl else Inches(7.55)
-                txt_x = Inches(6.1) if is_rtl else Inches(0.8)
-                pic = slide.shapes.add_picture(str(sl_img), img_x, Inches(1.65), width=Inches(5.0), height=Inches(5.0))
-                s_anim.append(pic.shape_id)
+                img_x = Inches(0.9) if is_rtl else Inches(7.55)
+                txt_x = Inches(6.2) if is_rtl else Inches(0.8)
+                s_anim.extend(add_framed_picture(slide, sl_img, img_x, Inches(1.75), Inches(4.85), Inches(4.85), card_rgb, acc_rgb))
                 for b_i, b in enumerate(bullets[:3]):
                     cy = Inches(1.75 + b_i * 1.65)
-                    c = add_rounded_card(slide, txt_x, cy, Inches(6.4), Inches(1.38), card_rgb)
-                    btb = slide.shapes.add_textbox(txt_x + Inches(0.3), cy + Inches(0.22), Inches(5.8), Inches(1.0))
+                    c = add_rounded_card(slide, txt_x, cy, Inches(6.3), Inches(1.38), card_rgb)
+                    btb = slide.shapes.add_textbox(txt_x + Inches(0.3), cy + Inches(0.22), Inches(5.7), Inches(1.0))
                     btf = btb.text_frame
                     btf.word_wrap = True
                     bp = btf.paragraphs[0]
@@ -724,10 +891,9 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                     bp.font.color.rgb = txt_rgb
                     set_rtl(bp, is_rtl)
                     s_anim.extend([c.shape_id, btb.shape_id])
-            else:
-                layout = "cards_grid"
+                rendered = True
 
-        if layout == "cards_grid" or (layout not in ("kpi_cards", "timeline", "two_column", "chart", "image_split")):
+        if not rendered:
             for i, item in enumerate(cards[:3]):
                 cx = Inches(0.8 + i * 4.05)
                 c = add_rounded_card(slide, cx, Inches(1.75), Inches(3.65), Inches(4.75), card_rgb)
@@ -1103,10 +1269,12 @@ def main():
         return
 
     log = load_log()
-    used_topics = [p.get("title", "") for p in log.get("projects", [])]
+    projects = log.get("projects", [])
+    used_topics = [p.get("title", "") for p in projects]
+    last_theme = projects[-1].get("theme", "") if projects else ""
 
     trend_brief = agent_trend_scout(args.topic.strip(), args.lang.strip(), used_topics)
-    plan = agent_creative_director(trend_brief, args.pages)
+    plan = agent_creative_director(trend_brief, args.pages, last_theme_name=last_theme)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
     work_dir = OUTPUT_ROOT / f"run_{stamp}"
