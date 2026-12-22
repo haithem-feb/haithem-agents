@@ -778,9 +778,15 @@ Available tools (choose EXACTLY ONE per step):
 15. ask_user: {"reason": "...", "action_required": "..."} — Use ONLY when technically blocked (creating an account, CAPTCHA, 2FA/OTP, missing API key, or manual payment checkout). NEVER ask for permission for normal execution.
 16. finish: {"summary": "..."} — Mark the goal completed ONLY AFTER real deliverable files are saved.
 
+Commercial Execution Protocol (MANDATORY for business, sales, or money-making goals):
+- NEVER stop at a theoretical report or advice document. You MUST complete all 4 stages before calling finish:
+  1) Validate real demand via web_search and browse_url.
+  2) Build a concrete sellable asset or lead-magnet (interactive web tool/landing page in index.html + generated visual via generate_image, or downloadable Excel/PDF/script). If CHECKOUT_URL is provided, embed it; if CHECKOUT_URL is 'none', embed a clear contact/booking CTA (email or WhatsApp).
+  3) Research and save real targeted prospects with contact info/emails into leads.csv.
+  4) If send_outreach is configured and real prospect emails are found, send personalized outreach emails (max 5 per run to stay safe) and log them in outreach_log.md.
+
 Strict rules:
 - If you lack a library or CLI tool to accomplish the goal, install it yourself immediately using install_tool!
-- If CHECKOUT_URL is provided in context and you build a product/landing page, embed that real checkout link directly.
 - NEVER repeat a tool listed in BLOCKED_TOOLS_THIS_STEP.
 - Respond ONLY with valid JSON: {"thought": "brief reasoning", "tool": "tool_name", "args": {...}}
 """
