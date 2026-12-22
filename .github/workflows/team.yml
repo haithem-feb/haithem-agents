@@ -75,7 +75,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add projects/ skills/ team_state.json PLAN.md MEMORY.md 2>/dev/null || true
+          for p in projects skills team_state.json PLAN.md MEMORY.md; do
+            if [ -e "$p" ]; then
+              git add "$p"
+            fi
+          done
           if ! git diff --cached --quiet; then
             git commit -m "Update autonomous team state, skills, memory, and project files"
             git push
