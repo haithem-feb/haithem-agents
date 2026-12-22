@@ -23,13 +23,13 @@ TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 
 KEYS = {
-    "groq": os.getenv("GROQ_API_KEY", "").strip(),
-    "openrouter": os.getenv("OPENROUTER_API_KEY", "").strip(),
     "gemini": os.getenv("GEMINI_API_KEY", "").strip(),
-    "sambanova": os.getenv("SAMBANOVA_API_KEY", "").strip(),
-    "nvidia": os.getenv("NVIDIA_API_KEY", "").strip(),
+    "groq": os.getenv("GROQ_API_KEY", "").strip(),
     "cf_token": os.getenv("CLOUDFLARE_API_TOKEN", "").strip(),
     "cf_account": os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip(),
+    "openrouter": os.getenv("OPENROUTER_API_KEY", "").strip(),
+    "nvidia": os.getenv("NVIDIA_API_KEY", "").strip(),
+    "sambanova": os.getenv("SAMBANOVA_API_KEY", "").strip(),
 }
 
 HEADERS_BASE = {
@@ -40,6 +40,7 @@ HEADERS_BASE = {
 BLOCKED_PREFIXES = (".github/", ".git/", "node_modules/", ".vercel/")
 STATE_FILE = Path("team_state.json")
 PLAN_FILE = Path("PLAN.md")
+_MODEL_CACHE = {}
 
 
 # ================= أدوات مساعدة =================
@@ -93,7 +94,70 @@ def extract_json_block(text: str) -> dict:
     return json.loads(raw[start:end + 1])
 
 
-# ================= استدعاء النماذج =================
+# ================= استدعاء النماذج (اكتشاف تلقائي لمنع 404) =================
+def http_get_json(url: str, headers: dict, timeout: int = 20) -> dict:
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        return json.loads(res.read().decode("utf-8", errors="ignore"))
+
+
+def resolve_openai_model(
+    cache_key: str,
+    models_url: str,
+    api_key: str,
+    fallback_model: str,
+    preferred_regex: str,
+    require_regex: str = "",
+    extra_headers: dict | None = None,
+) -> str:
+    if cache_key in _MODEL_CACHE:
+        return _MODEL_CACHE[cache_key]
+    headers = {"Authorization": f"Bearer {api_key}", "User-Agent": HEADERS_BASE["User-Agent"]}
+    if extra_headers:
+        headers.update(extra_headers)
+    try:
+        data = http_get_json(models_url, headers)
+        ids = [
+            str(m.get("id", ""))
+            for m in data.get("data", [])
+            if m.get("id")
+            and not re.search(r"whisper|tts|guard|embed|moderation|audio|image|rerank|vision", str(m["id"]), re.I)
+        ]
+        if require_regex:
+            ids = [m for m in ids if re.search(require_regex, m, re.I)]
+        picked = next((m for m in ids if re.search(preferred_regex, m, re.I)), None)
+        model = picked or (ids[0] if ids else fallback_model)
+    except Exception:
+        model = fallback_model
+    _MODEL_CACHE[cache_key] = model
+    return model
+
+
+def resolve_gemini_model() -> str:
+    if "gemini" in _MODEL_CACHE:
+        return _MODEL_CACHE["gemini"]
+    fallback = "models/gemini-3.5-flash-lite"
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={KEYS['gemini']}"
+        data = http_get_json(url, {"User-Agent": HEADERS_BASE["User-Agent"]})
+        candidates = [
+            m.get("name", "")
+            for m in data.get("models", [])
+            if m.get("name")
+            and "generateContent" in (m.get("supportedGenerationMethods") or [])
+            and re.search(r"flash", m["name"], re.I)
+            and not re.search(r"tts|image|audio|embedding|robotics|computer-use|live", m["name"], re.I)
+        ]
+        picked = next((m for m in candidates if "gemini-3.5-flash-lite" in m), None) or (
+            candidates[0] if candidates else fallback
+        )
+        _MODEL_CACHE["gemini"] = picked
+        return picked
+    except Exception:
+        _MODEL_CACHE["gemini"] = fallback
+        return fallback
+
+
 def http_post_json(url: str, headers: dict, payload: dict, timeout: int = 75, retries: int = 1) -> dict:
     data = json.dumps(payload).encode("utf-8")
     last_err = None
@@ -143,7 +207,7 @@ def call_openai_compat(url: str, api_key: str, model: str, system_prompt: str, u
 
 
 def call_gemini(system_prompt: str, user_prompt: str) -> str:
-    model_name = "models/gemini-2.5-flash"
+    model_name = resolve_gemini_model()
     url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={KEYS['gemini']}"
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
@@ -164,7 +228,13 @@ def get_providers():
             lambda s, u: call_openai_compat(
                 "https://api.groq.com/openai/v1/chat/completions",
                 KEYS["groq"],
-                "llama-3.3-70b-versatile",
+                resolve_openai_model(
+                    "groq",
+                    "https://api.groq.com/openai/v1/models",
+                    KEYS["groq"],
+                    "llama-3.3-70b-versatile",
+                    r"llama-4|llama-3\.3|qwen|deepseek",
+                ),
                 s,
                 u,
             ),
@@ -181,15 +251,24 @@ def get_providers():
             ),
         ))
     if KEYS["openrouter"]:
+        or_headers = {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem Action Team"}
         providers.append((
             "OpenRouter",
             lambda s, u: call_openai_compat(
                 "https://openrouter.ai/api/v1/chat/completions",
                 KEYS["openrouter"],
-                "openrouter/free",
+                resolve_openai_model(
+                    "openrouter",
+                    "https://openrouter.ai/api/v1/models",
+                    KEYS["openrouter"],
+                    "openrouter/free",
+                    r"llama-3\.3|qwen|deepseek|gemini",
+                    require_regex=r":free$",
+                    extra_headers=or_headers,
+                ),
                 s,
                 u,
-                {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem Action Team"},
+                or_headers,
             ),
         ))
     if KEYS["nvidia"]:
@@ -198,7 +277,13 @@ def get_providers():
             lambda s, u: call_openai_compat(
                 "https://integrate.api.nvidia.com/v1/chat/completions",
                 KEYS["nvidia"],
-                "meta/llama-3.3-70b-instruct",
+                resolve_openai_model(
+                    "nvidia",
+                    "https://integrate.api.nvidia.com/v1/models",
+                    KEYS["nvidia"],
+                    "meta/llama-3.3-70b-instruct",
+                    r"llama-3\.3-70b|llama-3\.1-70b|qwen.*72b",
+                ),
                 s,
                 u,
             ),
@@ -209,7 +294,13 @@ def get_providers():
             lambda s, u: call_openai_compat(
                 "https://api.sambanova.ai/v1/chat/completions",
                 KEYS["sambanova"],
-                "Meta-Llama-3.3-70B-Instruct",
+                resolve_openai_model(
+                    "sambanova",
+                    "https://api.sambanova.ai/v1/models",
+                    KEYS["sambanova"],
+                    "Meta-Llama-3.3-70B-Instruct",
+                    r"llama-3\.3-70b|llama-3\.1-70b|qwen",
+                ),
                 s,
                 u,
             ),
@@ -242,7 +333,7 @@ def ask_llm(system_prompt: str, user_prompt: str) -> tuple[str, str]:
     raise RuntimeError(last_err or "All LLM providers failed")
 
 
-# ================= جلسة المجلس المتوازية (Council Kickoff) =================
+# ================= جلسة المجلس المتوازية (كل المزوّدين المتاحين) =================
 def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     providers = get_providers()
     if not providers:
@@ -251,20 +342,34 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     roles = [
         (
             "Strategist",
-            "You are the Chief Strategist. Propose the highest-leverage, realistic approach to achieve the goal (not limited to websites). Be concrete and concise (max 180 words).",
+            "You are the Chief Strategist. Propose the highest-leverage, realistic approach to achieve the goal (not limited to websites). Be concrete and concise (max 150 words).",
         ),
         (
             "Critic",
-            "You are the Red-Team Critic. Identify the top 3 failure modes, hidden costs, or unrealistic assumptions in tackling this goal, and how to avoid them (max 180 words).",
+            "You are the Red-Team Critic. Identify the top 3 failure modes, hidden costs, or unrealistic assumptions, and how to avoid them (max 150 words).",
         ),
         (
             "Architect",
-            "You are the Lead Systems Engineer. Specify the exact tools (web_search, run_python, write_file, http_request), deliverables, and step-by-step execution order (max 180 words).",
+            "You are the Lead Systems Engineer. Specify exact tools (web_search, run_python, write_file, http_request), deliverables, and execution order (max 150 words).",
+        ),
+        (
+            "Market_Analyst",
+            "You are the Market Researcher. Identify demand signals, target audience, and what must be verified via web_search first (max 150 words).",
+        ),
+        (
+            "ROI_Financial",
+            "You are the Financial Analyst. Estimate effort vs. expected return, pricing/monetization logic, and key metrics to calculate in Python (max 150 words).",
+        ),
+        (
+            "Growth_Lead",
+            "You are the Distribution & Growth Lead. Suggest practical, low-cost channels to get the first users/customers without getting banned (max 150 words).",
         ),
     ]
 
+    num_members = min(len(roles), max(3, len(providers)))
     selected = []
-    for idx, (role_name, role_prompt) in enumerate(roles):
+    for idx in range(num_members):
+        role_name, role_prompt = roles[idx]
         p_name, p_fn = providers[idx % len(providers)]
         selected.append((role_name, role_prompt, p_name, p_fn))
 
@@ -272,8 +377,11 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
 
     def _call_member(item):
         role_name, role_prompt, p_name, p_fn = item
-        out = p_fn(role_prompt, f"Goal: {goal}")
-        return {"role": role_name, "provider": p_name, "opinion": out.strip()[:1200]}
+        try:
+            out = p_fn(role_prompt, f"Goal: {goal}")
+            return {"role": role_name, "provider": p_name, "opinion": out.strip()[:1000]}
+        except Exception as e:
+            raise RuntimeError(f"{role_name}({p_name}): {e}")
 
     with ThreadPoolExecutor(max_workers=len(selected)) as pool:
         futures = [pool.submit(_call_member, item) for item in selected]
@@ -290,8 +398,8 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
         f"[{n['role']} via {n['provider']}]:\n{n['opinion']}" for n in debate_notes
     )
     synth_sys = (
-        "You are the Council Chair. Merge the parallel opinions of Strategist, Critic, and Architect into ONE "
-        "sharp, actionable execution plan (5 to 7 numbered steps) using available tools (web_search, run_python, write_file, http_request). "
+        "You are the Council Chair. Merge the parallel opinions of all council members into ONE "
+        "sharp, actionable execution plan (5 to 7 numbered steps) using available tools (web_search, run_python, write_file, http_request, finish). "
         "Keep it under 300 words and reply in the same language as the user's goal."
     )
     chair_provider, final_plan = ask_llm(synth_sys, f"Goal: {goal}\n\nCouncil Debate:\n{debate_text}")
@@ -417,7 +525,6 @@ def write_plan_md(state: dict):
 
 # ================= كاشف التكرار + عقل الوكيل =================
 def get_blocked_tools(history: list[dict]) -> list[str]:
-    """يمنع تكرار نفس الأداة (باستثناء write_file) أكثر من مرتين متتاليتين."""
     if len(history) < 2:
         return []
     last_two = [h.get("tool") for h in history[-2:]]
@@ -488,7 +595,7 @@ def main():
             notify("❌ تم طلب start بدون تحديد TEAM_GOAL.")
             raise SystemExit(1)
         slug = PROJECT_SLUG or slugify(GOAL)
-        notify(f"🏛️ بدأت جلسة نقاش المجلس المتوازية (الاستراتيجي + الناقد + المهندس) للمشروع `{slug}`...")
+        notify(f"🏛️ بدأت جلسة نقاش المجلس المتوازية (جميع الوكلاء المتاحين) للمشروع `{slug}`...")
         council_plan, debate_notes = run_council_kickoff(GOAL)
         state = {
             "status": "running",
