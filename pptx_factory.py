@@ -22,7 +22,7 @@ from PIL import Image, ImageDraw, ImageFont, features
 from pptx import Presentation
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
-from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.enum.text import PP_ALIGN
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls
@@ -36,6 +36,10 @@ TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 CF_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 CF_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 WHATSAPP_LINK = os.getenv("WHATSAPP_LINK", "").strip() or "الرابط في البايو"
+
+ZERNIO_API_KEY = os.getenv("ZERNIO_API_KEY", "").strip()
+ZERNIO_ACCOUNT_ID = os.getenv("ZERNIO_ACCOUNT_ID", "").strip()
+TIKTOK_PUBLISH_MODE = os.getenv("TIKTOK_PUBLISH_MODE", "direct").strip() or "direct"  # direct | draft
 
 BARIDIMOB_RIP = "00799999002910315844"
 OUTPUT_ROOT = Path("pptx_studio")
@@ -333,8 +337,8 @@ def agent_trend_scout(custom_topic: str, custom_lang: str, used_topics: list[str
             "chosen_topic": custom_topic,
             "language": lang,
             "viral_hook": "مازلت تدير بوربوينت عادي؟ شوف الفرق!",
-            "angle": "Before vs After high-end academic slide showcase",
-            "suggested_sound_vibe": "صوت تريند هادئ وسريع الإيقاع (Phonk خفيف أو Lo-Fi Beat)",
+            "angle": "High-end academic slide showcase",
+            "music_query": "aesthetic lofi hip hop instrumental beat",
         }
 
     prompt = f"""You are a TikTok Growth & Competitor Analyst for a PowerPoint design studio in Algeria.
@@ -345,19 +349,19 @@ Analyze these live trend & competitor findings:
 Target presentation language: {lang}
 Avoid repeating these topics: {avoid}
 
-Choose a SPECIFIC, high-interest university/business topic students actually have to present (e.g., AI in Healthcare, FinTech in North Africa, Renewable Energy Transition, E-commerce Consumer Psychology, Cybersecurity Threats 2026) — avoid generic boring titles.
+Choose a SPECIFIC, high-interest university/business topic students actually present (e.g., AI in Healthcare, FinTech in North Africa, Renewable Energy Transition, E-commerce Consumer Psychology, Cybersecurity Threats 2026) — avoid generic boring titles.
 Return strictly valid JSON:
 {{
   "chosen_topic": "Specific compelling topic in {lang}",
   "language": "{lang}",
-  "viral_hook": "Punchy 4-to-6 word Arabic TikTok hook (natural Algerian/Arabic, NO robotic phrasing), e.g. 'عندك سوتنونس ولا بحث؟ شوف هذا التصميم'",
+  "viral_hook": "Punchy 4-to-6 word Arabic TikTok hook (natural Algerian/Arabic, NO robotic phrasing)",
   "angle": "Why this visual showcase stops viewers from scrolling",
-  "suggested_sound_vibe": "Short Arabic advice on which TikTok trending sound style to pick in-app when uploading"
+  "music_query": "3-to-5 word English SoundCloud search query for a clean trendy instrumental beat (e.g. 'chill phonk instrumental beat' or 'aesthetic lofi study beat')"
 }}"""
     return ask_llm_json(prompt)
 
 
-# ================= الوكيل 1: Creative Director (بلا أسلوب AI ممل) =================
+# ================= الوكيل 1: Creative Director =================
 def agent_creative_director(trend_brief: dict, pages: int) -> dict:
     lang = trend_brief["language"]
     topic = trend_brief["chosen_topic"]
@@ -384,7 +388,7 @@ Return strictly valid JSON:
   "language": "{lang}",
   "video_hook": "{trend_brief.get('viral_hook', 'بوربوينت احترافي يضمنلك العلامة الكاملة')}",
   "cover_image_prompt": "Minimalist modern visual representing {topic}",
-  "tiktok_caption": "Natural short Arabic/Darja TikTok caption (2 lines) mentioning 1000 دج for 10 slides (+200 دج per 5 extra slides) and CTA to order via Bio link, plus 4 hashtags",
+  "tiktok_caption": "Natural short Arabic/Darja TikTok caption (2 lines) mentioning 1000 دج for 10 slides (+200 دج per 5 extra slides) and CTA to DM 'عرض' or click Bio link, plus 4 hashtags",
   "slides": [
     {{
       "layout": "cards_grid | image_split | kpi_cards | chart | timeline | two_column",
@@ -414,7 +418,6 @@ def add_slide_transition(slide, transition_name: str):
 
 
 def add_entrance_animations(slide, shape_ids: list[int]):
-    """حقن حركات دخول حقيقية (Staggered Fade-In) صالحة 100% في PowerPoint OpenXML."""
     if not shape_ids:
         return
     par_blocks = []
@@ -491,14 +494,13 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     font_name = "Tajawal" if is_rtl else "DejaVu Sans"
     trans = random.choice(TRANSITIONS)
 
-    # ---- 1) شريحة الغلاف العصرية ----
+    # 1) الغلاف
     s0 = prs.slides.add_slide(blank)
     s0.background.fill.solid()
     s0.background.fill.fore_color.rgb = bg_rgb
     add_slide_transition(s0, trans)
     anim_ids = []
 
-    # شريط جانبي رفيع
     bar_x = Inches(13.05) if is_rtl else Inches(0)
     bar = s0.shapes.add_shape(MSO_SHAPE.RECTANGLE, bar_x, Inches(0), Inches(0.28), Inches(7.5))
     bar.fill.solid()
@@ -514,7 +516,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     else:
         txt_x, txt_w = Inches(1.0), Inches(11.3)
 
-    # شارة علوية
     badge = add_rounded_card(s0, txt_x + (txt_w - Inches(2.5) if is_rtl else Inches(0)), Inches(1.6), Inches(2.5), Inches(0.48), card_rgb, acc_rgb)
     bp = badge.text_frame.paragraphs[0]
     bp.text = "2026 EDITION"
@@ -547,7 +548,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     anim_ids.append(tb.shape_id)
     add_entrance_animations(s0, anim_ids)
 
-    # ---- 2) شرائح المحتوى العصرية المتنوعة ----
+    # 2) شرائح المحتوى
     img_budget = 2
     for idx, sl in enumerate(plan.get("slides", []), start=2):
         slide = prs.slides.add_slide(blank)
@@ -556,7 +557,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         add_slide_transition(slide, trans)
         s_anim = []
 
-        # شارة رقم الشريحة + العنوان
         num_x = Inches(11.8) if is_rtl else Inches(0.8)
         nb = add_rounded_card(slide, num_x, Inches(0.5), Inches(0.75), Inches(0.58), acc_rgb)
         np = nb.text_frame.paragraphs[0]
@@ -613,7 +613,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 s_anim.extend([card.shape_id, ktb.shape_id])
 
         elif layout == "timeline" and cards:
-            # خط زمني أفقي بـ 3 خطوات متصلة
             bar_line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1.5), Inches(2.55), Inches(10.3), Inches(0.06))
             bar_line.fill.solid()
             bar_line.fill.fore_color.rgb = acc_rgb
@@ -765,7 +764,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
 
         add_entrance_animations(slide, s_anim)
 
-    # ---- 3) شريحة المراجع ----
+    # 3) شريحة المراجع
     ref_slide = prs.slides.add_slide(blank)
     ref_slide.background.fill.solid()
     ref_slide.background.fill.fore_color.rgb = bg_rgb
@@ -807,7 +806,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     return out_pptx
 
 
-# ================= الوكيل 3: Video Producer (عربية سليمة + انتقالات xfade + جاهز للصوت التريند) =================
+# ================= الوكيل 3: Video Producer + موسيقى تلقائية من SoundCloud =================
 def draw_centered_text(draw: ImageDraw.ImageDraw, text: str, y: int, font: ImageFont.FreeTypeFont, fill: tuple):
     raqm_ok = features.check("raqm")
     if has_arabic(text):
@@ -830,7 +829,6 @@ def compose_tiktok_frame(slide_img_path: Path, hook_text: str, slide_idx: int, t
     canvas = Image.new("RGB", (1080, 1920), theme["bg"])
     draw = ImageDraw.Draw(canvas)
 
-    # الشريحة في المنتصف داخل إطار عصري
     sl_img = Image.open(slide_img_path).convert("RGB")
     target_w = 1000
     target_h = int(sl_img.height * (target_w / sl_img.width))
@@ -839,7 +837,6 @@ def compose_tiktok_frame(slide_img_path: Path, hook_text: str, slide_idx: int, t
     draw.rounded_rectangle([32, y_slide - 8, 1048, y_slide + target_h + 8], radius=22, fill=theme["accent"])
     canvas.paste(sl_img, (40, y_slide))
 
-    # شريط تقدم (Progress Bar) أعلى الشريحة
     bar_w = int(1000 * ((slide_idx + 1) / max(1, total_slides)))
     draw.rounded_rectangle([40, y_slide - 36, 1040, y_slide - 24], radius=6, fill=theme["card"])
     draw.rounded_rectangle([40, y_slide - 36, 40 + bar_w, y_slide - 24], radius=6, fill=theme["accent"])
@@ -850,20 +847,50 @@ def compose_tiktok_frame(slide_img_path: Path, hook_text: str, slide_idx: int, t
     f_cta = ImageFont.truetype(font_bold, 40) if font_bold else ImageFont.load_default()
     f_sub = ImageFont.truetype(font_reg, 34) if font_reg else ImageFont.load_default()
 
-    # الأعلى (منطقة آمنة بعيدة عن أزرار TikTok العلوية)
     hook_lines = textwrap.wrap(hook_text or "عرض بوربوينت عصري لبحثك الجامعي", width=26)[:2]
     y_top = 310
     for ln in hook_lines:
         draw_centered_text(draw, ln, y_top, f_hook, theme["text"])
         y_top += 78
 
-    # الأسفل (منطقة آمنة فوق وصف TikTok السفلي)
     y_box = y_slide + target_h + 85
     draw.rounded_rectangle([70, y_box, 1010, y_box + 225], radius=28, fill=theme["card"], outline=theme["accent"], width=4)
     draw_centered_text(draw, "1000 دج لـ 10 شرائح  |  +200 دج لكل 5 شرائح", y_box + 42, f_cta, theme["accent"])
-    draw_centered_text(draw, "اطلب عرضك الآن عبر رابط البايو", y_box + 128, f_sub, theme["text"])
+    draw_centered_text(draw, "أرسل كلمة عرض في الخاص أو اضغط رابط البايو", y_box + 128, f_sub, theme["text"])
 
     canvas.save(out_path, quality=94)
+
+
+def fetch_auto_music(query: str, work_dir: Path) -> Path | None:
+    # 1) إذا وُجدت مقاطع محلية في assets/music/
+    local_tracks = list(MUSIC_DIR.glob("*.mp3")) if MUSIC_DIR.exists() else []
+    if local_tracks:
+        return random.choice(local_tracks)
+
+    # 2) تحميل تلقائي من SoundCloud عبر yt-dlp بدون أي تدخل
+    out_mp3 = work_dir / "auto_bgm.mp3"
+    search_term = (query or "").strip() or random.choice([
+        "chill phonk instrumental beat",
+        "aesthetic lofi hip hop beat",
+        "upbeat minimal tech background beat",
+    ])
+    try:
+        subprocess.run(
+            [
+                "yt-dlp",
+                f"scsearch1:{search_term}",
+                "-x", "--audio-format", "mp3",
+                "--max-filesize", "8M",
+                "-o", str(work_dir / "auto_bgm.%(ext)s"),
+            ],
+            check=True,
+            timeout=45,
+        )
+        if out_mp3.exists() and out_mp3.stat().st_size > 10000:
+            return out_mp3
+    except Exception as e:
+        print(f"[AUTO_MUSIC_WARN] {e}")
+    return None
 
 
 def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
@@ -880,15 +907,14 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
         compose_tiktok_frame(img, plan.get("video_hook", ""), i, len(imgs), plan["theme"], tk_frame)
         frames.append(tk_frame)
 
-    # بناء فيديو سريع الإيقاع بانتقالات FFmpeg xfade سلسة (جاهز للصوت التريند في TikTok)
     dur = 1.65
     trans = 0.35
     cmd = ["ffmpeg", "-y"]
     for f in frames:
         cmd += ["-loop", "1", "-t", str(dur), "-i", str(f)]
 
+    raw_mp4 = work_dir / "raw_tiktok.mp4"
     if len(frames) == 1:
-        raw_mp4 = work_dir / "raw_tiktok.mp4"
         cmd += ["-r", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_mp4)]
     else:
         filter_parts = []
@@ -899,25 +925,62 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
             out_lbl = f"[v{i}]"
             filter_parts.append(f"{prev}[{i}:v]xfade=transition={xf}:duration={trans}:offset={offset}{out_lbl}")
             prev = out_lbl
-        raw_mp4 = work_dir / "raw_tiktok.mp4"
-        cmd += [
-            "-filter_complex", ";".join(filter_parts),
-            "-map", prev, "-r", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_mp4),
-        ]
+        cmd += ["-filter_complex", ";".join(filter_parts), "-map", prev, "-r", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_mp4)]
     subprocess.run(cmd, check=True)
 
-    # دمج موسيقى اختيارية من assets/music/ إن وُجدت، وإلا يُرسل صامتاً لاختيار الصوت التريند داخل TikTok
     final_mp4 = work_dir / f"{pptx_path.stem}_tiktok.mp4"
-    music_files = list(MUSIC_DIR.glob("*.mp3")) if MUSIC_DIR.exists() else []
-    if music_files:
-        track = random.choice(music_files)
+    music_query = plan.get("trend_brief", {}).get("music_query", "aesthetic lofi hip hop beat")
+    track = fetch_auto_music(music_query, work_dir)
+    if track and track.exists():
         subprocess.run(
-            ["ffmpeg", "-y", "-i", str(raw_mp4), "-i", str(track), "-c:v", "copy", "-c:a", "aac", "-shortest", str(final_mp4)],
+            [
+                "ffmpeg", "-y", "-i", str(raw_mp4), "-i", str(track),
+                "-filter_complex", "[1:a]volume=0.45[a]",
+                "-map", "0:v", "-map", "[a]",
+                "-c:v", "copy", "-c:a", "aac", "-shortest", str(final_mp4),
+            ],
             check=True,
         )
     else:
         raw_mp4.rename(final_mp4)
     return final_mp4
+
+
+# ================= الوكيل 4: النشر التلقائي على TikTok عبر Zernio API =================
+def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
+    if not (ZERNIO_API_KEY and ZERNIO_ACCOUNT_ID):
+        return "لم يُفعّل بعد (أضف ZERNIO_API_KEY وZERNIO_ACCOUNT_ID في Secrets)"
+    try:
+        upload_out = subprocess.check_output(
+            [
+                "curl", "-s", "-X", "POST", "https://api.zernio.com/v1/media/upload",
+                "-H", f"Authorization: Bearer {ZERNIO_API_KEY}",
+                "-F", f"file=@{mp4_path}",
+            ],
+            text=True,
+            timeout=60,
+        )
+        media_url = json.loads(upload_out).get("url", "")
+        if not media_url:
+            return f"فشل رفع الفيديو: {upload_out[:120]}"
+
+        payload = {
+            "accountId": ZERNIO_ACCOUNT_ID,
+            "platform": "tiktok",
+            "mediaUrls": [media_url],
+            "caption": caption[:2000],
+            "publishMode": TIKTOK_PUBLISH_MODE,
+        }
+        req = urllib.request.Request(
+            "https://api.zernio.com/v1/posts",
+            data=json.dumps(payload).encode(),
+            headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=45) as res:
+            return f"تم النشر تلقائياً ({TIKTOK_PUBLISH_MODE}) — HTTP {res.status} ✅"
+    except Exception as e:
+        return f"خطأ Zernio: {e}"
 
 
 # ================= تيليغرام والطلبات والتقرير =================
@@ -1003,12 +1066,12 @@ def main():
 
     pptx_path = agent_pptx_designer(plan, work_dir, work_dir / f"presentation_{stamp}.pptx")
     mp4_path = agent_video_producer(pptx_path, plan, work_dir)
+    post_status = auto_post_tiktok_zernio(mp4_path, plan.get("tiktok_caption", ""))
 
-    sound_tip = trend_brief.get("suggested_sound_vibe", "اختر صوتاً تريند سريع الإيقاع من داخل TikTok")
     caption = (
-        f"🎬 فيديو TikTok عصري جاهز ({plan['language']} | {plan['theme']['name']})\n"
+        f"🎬 فيديو TikTok عصري بالموسيقى ({plan['language']} | {plan['theme']['name']})\n"
         f"📌 العنوان: {plan['title']}\n"
-        f"🎵 الصوت المقترح عند النشر: {sound_tip}\n\n"
+        f"📡 حالة النشر على TikTok: {post_status}\n\n"
         f"📝 نص النشر:\n{plan.get('tiktok_caption', '')}\n"
         f"📲 الطلب: {WHATSAPP_LINK}\n"
         f"💳 BaridiMob RIP: {BARIDIMOB_RIP}"
@@ -1022,6 +1085,7 @@ def main():
         "title": plan["title"],
         "language": plan["language"],
         "theme": plan["theme"]["name"],
+        "tiktok_status": post_status,
         "pptx": str(pptx_path),
         "video": str(mp4_path),
     })
