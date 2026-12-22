@@ -15,7 +15,8 @@ GOAL = os.getenv("TEAM_GOAL", "").strip()
 ACTION = os.getenv("TEAM_ACTION", "resume").strip().lower()  # start | resume | status | approve
 USER_REPLY = os.getenv("TEAM_USER_REPLY", "").strip()
 PROJECT_SLUG = os.getenv("TEAM_PROJECT_SLUG", "").strip().lower()
-MAX_STEPS_PER_RUN = int(os.getenv("TEAM_MAX_STEPS", "5"))
+MAX_STEPS_PER_RUN = int(os.getenv("TEAM_MAX_STEPS", "20"))
+MAX_TOTAL_STEPS = int(os.getenv("TEAM_MAX_TOTAL_STEPS", "25"))
 
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
@@ -134,7 +135,7 @@ def call_openai_compat(url: str, api_key: str, model: str, system_prompt: str, u
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        "temperature": 0.25,
+        "temperature": 0.2,
         "max_tokens": 5000,
     }
     res = http_post_json(url, headers, payload)
@@ -147,7 +148,7 @@ def call_gemini(system_prompt: str, user_prompt: str) -> str:
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"parts": [{"text": user_prompt}]}],
-        "generationConfig": {"temperature": 0.25, "maxOutputTokens": 6144},
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 6144},
     }
     res = http_post_json(url, HEADERS_BASE, payload)
     return res["candidates"][0]["content"]["parts"][0]["text"]
@@ -243,7 +244,6 @@ def ask_llm(system_prompt: str, user_prompt: str) -> tuple[str, str]:
 
 # ================= جلسة المجلس المتوازية (Council Kickoff) =================
 def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
-    """تشغيل حتى 3 نماذج بالتوازي (استراتيجي + ناقد + مهندس) ثم دمج اتفاقهم في خطة تنفيذية."""
     providers = get_providers()
     if not providers:
         raise RuntimeError("No LLM API keys configured")
@@ -291,7 +291,7 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     )
     synth_sys = (
         "You are the Council Chair. Merge the parallel opinions of Strategist, Critic, and Architect into ONE "
-        "sharp, actionable execution plan (5 to 8 numbered steps) using available tools (web_search, run_python, write_file, http_request). "
+        "sharp, actionable execution plan (5 to 7 numbered steps) using available tools (web_search, run_python, write_file, http_request). "
         "Keep it under 300 words and reply in the same language as the user's goal."
     )
     chair_provider, final_plan = ask_llm(synth_sys, f"Goal: {goal}\n\nCouncil Debate:\n{debate_text}")
@@ -395,7 +395,7 @@ def write_plan_md(state: dict):
         "# Autonomous Council & Action Team",
         f"- **Project**: `{state.get('project_slug') or 'none'}`",
         f"- **Status**: `{state.get('status')}`",
-        f"- **Steps Executed**: `{state.get('current_index', 0)}`",
+        f"- **Steps Executed**: `{state.get('current_index', 0)}/{MAX_TOTAL_STEPS}`",
         f"- **Updated**: `{state.get('updated_at')}`",
         f"- **Goal**: {state.get('goal') or '-'}",
     ]
@@ -403,7 +403,7 @@ def write_plan_md(state: dict):
         lines += ["", "## Agreed Council Plan", state["council_plan"]]
     lines += ["", "## Execution History"]
     for i, h in enumerate(state.get("history", [])[-25:], 1):
-        lines.append(f"- **{i}. `{h.get('tool')}`** ({h.get('provider', '-')}) — {h.get('thought', '')[:160]}")
+        lines.append(f"- **{i}. `{h.get('tool')}`** ({h.get('provider', '-')}) — {h.get('thought', '')[:140]}")
     if state.get("approval_request"):
         req = state["approval_request"]
         lines += [
@@ -415,9 +415,19 @@ def write_plan_md(state: dict):
     PLAN_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-# ================= عقل الوكيل التنفيذي =================
+# ================= كاشف التكرار + عقل الوكيل =================
+def get_blocked_tools(history: list[dict]) -> list[str]:
+    """يمنع تكرار نفس الأداة (باستثناء write_file) أكثر من مرتين متتاليتين."""
+    if len(history) < 2:
+        return []
+    last_two = [h.get("tool") for h in history[-2:]]
+    if last_two[0] == last_two[1] and last_two[0] not in ("write_file", "finish", "ask_user"):
+        return [last_two[0]]
+    return []
+
+
 SYSTEM_AGENT_PROMPT = """You are an autonomous multi-domain execution team running inside GitHub Actions.
-Follow the Agreed Council Plan to execute real steps toward the user's goal. You are NOT restricted to websites.
+Follow the Agreed Council Plan to produce REAL deliverables (code, scripts, reports, plans, apps) inside the project folder.
 
 Available tools (choose EXACTLY ONE per step):
 1. web_search: {"query": "..."} — Search the live internet via Tavily.
@@ -427,26 +437,29 @@ Available tools (choose EXACTLY ONE per step):
 5. list_files: {} — List all files in the project directory.
 6. http_request: {"method": "GET|POST", "url": "https://...", "headers": {}, "body": ""} — Call external APIs/webhooks (POST/PUT/DELETE require user approval).
 7. ask_user: {"reason": "...", "action_required": "..."} — Pause and ask the user for approval, accounts, API keys, or commercial decisions.
-8. finish: {"summary": "..."} — Mark the goal completed when real deliverables are ready.
+8. finish: {"summary": "..."} — Mark the goal completed ONLY AFTER real deliverable files are saved with write_file.
 
-Strict rules:
+Strict anti-loop rules:
+- NEVER repeat the same tool (especially run_python or web_search) if it appears in BLOCKED_TOOLS_THIS_STEP.
+- After running analysis or search, IMMEDIATELY save the concrete output/deliverable using write_file.
+- Once the key deliverables are saved in the project folder, call finish with a clear summary of created files.
 - Respond ONLY with valid JSON: {"thought": "brief reasoning", "tool": "tool_name", "args": {...}}
-- Never access .github/, .git/, node_modules/, .vercel/, or request credit card numbers/passwords.
-- For any live commercial outreach, paid ad launch, or account creation, use ask_user first.
 """
 
 
-def decide_next_action(state: dict, project_dir: Path) -> tuple[str, dict]:
+def decide_next_action(state: dict, project_dir: Path, blocked_tools: list[str]) -> tuple[str, dict]:
     existing = [str(p.relative_to(project_dir)) for p in project_dir.rglob("*") if p.is_file()][:40]
-    recent_history = state.get("history", [])[-8:]
+    recent_history = state.get("history", [])[-6:]
     user_p = (
         f"Goal: {state['goal']}\n"
         f"Agreed Council Plan:\n{state.get('council_plan', 'None')}\n\n"
         f"Project folder: projects/{state['project_slug']}\n"
         f"Existing files: {', '.join(existing) or 'none'}\n"
+        f"Steps used: {state.get('current_index', 0)}/{MAX_TOTAL_STEPS}\n"
+        f"BLOCKED_TOOLS_THIS_STEP (DO NOT USE): {', '.join(blocked_tools) or 'none'}\n"
         f"User replies/approvals: {' | '.join(state.get('user_replies', [])[-5:]) or 'none'}\n"
         f"Recent steps & observations:\n{json.dumps(recent_history, ensure_ascii=False, indent=2)}\n\n"
-        "Decide the single best next tool call as JSON."
+        "Choose the single best next tool call as JSON. If deliverables are ready, call finish."
     )
     provider, raw = ask_llm(SYSTEM_AGENT_PROMPT, user_p)
     return provider, extract_json_block(raw)
@@ -460,7 +473,7 @@ def main():
             f"📊 حالة الفريق التنفيذي:\n"
             f"- المشروع: `{state.get('project_slug') or '-'}`\n"
             f"- الحالة: `{state.get('status')}`\n"
-            f"- الخطوات المنفذة: {state.get('current_index', 0)}"
+            f"- الخطوات المنفذة: {state.get('current_index', 0)}/{MAX_TOTAL_STEPS}"
         )
         return
 
@@ -510,12 +523,24 @@ def main():
 
     project_dir = Path("projects") / (state.get("project_slug") or "default-project")
     project_dir.mkdir(parents=True, exist_ok=True)
-
     approved_external = any("موافق" in r or "approve" in r.lower() for r in state.get("user_replies", []))
 
     for _ in range(MAX_STEPS_PER_RUN):
+        if state.get("current_index", 0) >= MAX_TOTAL_STEPS:
+            state["status"] = "waiting_for_user"
+            state["approval_request"] = {
+                "reason": f"وصل الفريق إلى الحد الأقصى للخطوات ({MAX_TOTAL_STEPS}) دون استدعاء finish.",
+                "action_required": "راجع الملفات في المستودع ثم أرسل `/team start` لمهمة جديدة أو `/team approve` لتوجيه محدد.",
+            }
+            write_plan_md(state)
+            save_state(state)
+            notify(f"🛑 توقف الفريق عند الحد الأقصى ({MAX_TOTAL_STEPS} خطوة) لمنع الدوران اللانهائي.")
+            return
+
+        blocked_tools = get_blocked_tools(state.get("history", []))
+
         try:
-            provider, decision = decide_next_action(state, project_dir)
+            provider, decision = decide_next_action(state, project_dir, blocked_tools)
         except QuotaPausedError as e:
             state["status"] = "paused"
             state["pause_reason"] = str(e)
@@ -534,6 +559,17 @@ def main():
         thought = str(decision.get("thought", "")).strip()
         tool = str(decision.get("tool", "")).strip().lower()
         args = decision.get("args") or {}
+
+        if tool in blocked_tools:
+            state["status"] = "waiting_for_user"
+            state["approval_request"] = {
+                "reason": f"النموذج ({provider}) أصرّ على تكرار الأداة `{tool}` رغم المنع.",
+                "action_required": "أرسل `/team approve` مع توجيه واضح (مثلاً: احفظ التقرير النهائي في ملف وانهِ المهمة).",
+            }
+            write_plan_md(state)
+            save_state(state)
+            notify(f"🛑 توقف لمنع التكرار: النموذج `{provider}` حاول تكرار `{tool}` للمرة الثالثة على التوالي.")
+            return
 
         if tool == "ask_user":
             reason = str(args.get("reason", "موافقة مطلوبة")).strip()
@@ -596,23 +632,25 @@ def main():
             obs = f"ERROR: Unknown tool '{tool}'."
 
         state["current_index"] = state.get("current_index", 0) + 1
+        obs_preview = str(obs).splitlines()[0][:100] if obs else ""
         state["history"].append({
             "step": state["current_index"],
             "provider": provider,
             "tool": tool,
-            "thought": thought[:300],
+            "thought": thought[:250],
             "result": str(obs)[:1200],
         })
         state["history"] = state["history"][-20:]
         write_plan_md(state)
         save_state(state)
-        notify(f"⚙️ [{provider}] خطوة #{state['current_index']} (`{tool}`): {thought[:140]}")
+        notify(f"⚙️ [{provider}] #{state['current_index']} (`{tool}`): {thought[:110]}\n↳ {obs_preview}")
+        time.sleep(2)
 
     state["status"] = "paused"
     state["pause_reason"] = f"Reached session cap ({MAX_STEPS_PER_RUN} steps)"
     write_plan_md(state)
     save_state(state)
-    notify(f"⏳ أنجز الفريق {MAX_STEPS_PER_RUN} خطوات تنفيذية (الإجمالي: {state['current_index']}). سيُستأنف تلقائياً عبر Cron أو `/team resume`.")
+    notify(f"⏳ أنجز الفريق {MAX_STEPS_PER_RUN} خطوات ({state['current_index']}/{MAX_TOTAL_STEPS}). الاستئناف تلقائي عبر Cron.")
 
 
 if __name__ == "__main__":
