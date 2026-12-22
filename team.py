@@ -53,6 +53,7 @@ BLOCKED_PREFIXES = (".github/", ".git/", "node_modules/", ".vercel/")
 STATE_FILE = Path("team_state.json")
 PLAN_FILE = Path("PLAN.md")
 MEMORY_FILE = Path("MEMORY.md")
+SKILLS_DIR = Path("skills")
 _MODEL_CACHE = {}
 
 
@@ -125,6 +126,13 @@ def append_memory_md(note: str) -> str:
     with MEMORY_FILE.open("a", encoding="utf-8") as f:
         f.write(f"- [{now_iso()}] {clean}\n")
     return "Saved note to MEMORY.md."
+
+
+def list_saved_skills() -> str:
+    if not SKILLS_DIR.exists():
+        return "none"
+    files = sorted(str(p.relative_to(SKILLS_DIR)) for p in SKILLS_DIR.rglob("*") if p.is_file())
+    return ", ".join(files[:30]) or "none"
 
 
 # ================= استدعاء النماذج (اكتشاف تلقائي لمنع 404) =================
@@ -373,12 +381,17 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
         raise RuntimeError("No LLM API keys configured")
 
     memory_ctx = load_memory_md()
-    goal_with_mem = f"Goal: {goal}\n\nLong-Term Memory:\n{memory_ctx or 'None'}"
+    skills_ctx = list_saved_skills()
+    goal_with_mem = (
+        f"Goal: {goal}\n\n"
+        f"Long-Term Memory:\n{memory_ctx or 'None'}\n\n"
+        f"Reusable Skills in skills/: {skills_ctx}"
+    )
 
     roles = [
-        ("Strategist", "You are the Chief Strategist. Propose the highest-leverage, realistic approach to achieve the goal. Be concrete and concise (max 150 words)."),
+        ("Strategist", "You are the Chief Strategist. Propose the highest-leverage, realistic approach to achieve the goal (not limited to websites). Be concrete and concise (max 150 words)."),
         ("Critic", "You are the Red-Team Critic. Identify the top 3 failure modes or unrealistic assumptions, and how to avoid them (max 150 words)."),
-        ("Architect", "You are the Lead Systems Engineer. Specify exact tools (web_search, browse_url, run_python with pandas/matplotlib/openpyxl/reportlab, generate_image, write_file, http_request, send_outreach), deliverables, and execution order (max 150 words)."),
+        ("Architect", "You are the Lead Systems Engineer. Specify exact tools (web_search, browse_url, install_tool, run_shell, run_python, generate_image, write_file, save_skill, http_request, send_outreach), missing packages to install if any, deliverables, and execution order (max 150 words)."),
         ("Market_Analyst", "You are the Market Researcher. Identify demand signals, target audience, and what must be verified via web_search/browse_url first (max 150 words)."),
         ("ROI_Financial", "You are the Financial Analyst. Estimate effort vs. expected return, pricing/monetization logic, and key metrics to calculate in Python (max 150 words)."),
         ("Growth_Lead", "You are the Distribution & Growth Lead. Suggest practical, low-cost channels to get the first users/customers without getting banned (max 150 words)."),
@@ -416,7 +429,7 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     synth_sys = (
         "You are the Council Chair. Merge the parallel opinions of all council members into ONE "
         "sharp, actionable execution plan (5 to 7 numbered steps) using available tools "
-        "(web_search, browse_url, run_python, generate_image, write_file, http_request, send_outreach, save_memory, finish). "
+        "(web_search, browse_url, install_tool, run_shell, run_python, generate_image, write_file, save_skill, http_request, send_outreach, save_memory, finish). "
         "Keep it under 300 words and reply in the same language as the user's goal."
     )
     chair_provider, final_plan = ask_llm(synth_sys, f"{goal_with_mem}\n\nCouncil Debate:\n{debate_text}")
@@ -463,6 +476,102 @@ def tool_browse_url(url: str) -> str:
         return text[:3200]
     except Exception as e:
         return f"ERROR browsing URL: {e}"
+
+
+def tool_install_tool(manager: str, package: str) -> str:
+    mgr = (manager or "pip").strip().lower()
+    pkgs = [p.strip() for p in str(package or "").split() if p.strip()]
+    if not pkgs:
+        return "ERROR: No package specified."
+    for p in pkgs:
+        if not re.match(r"^[a-zA-Z0-9._@/+=-]+$", p):
+            return f"ERROR: Invalid package name '{p}'."
+
+    if mgr == "pip":
+        cmd = [sys.executable, "-m", "pip", "install", "--quiet", *pkgs]
+    elif mgr == "npm":
+        cmd = ["npm", "install", "-g", *pkgs]
+    elif mgr == "apt":
+        cmd = ["sudo", "apt-get", "install", "-y", "-qq", *pkgs]
+    else:
+        return f"ERROR: Unsupported package manager '{mgr}'. Use pip, npm, or apt."
+
+    try:
+        if mgr == "apt":
+            subprocess.run(["sudo", "apt-get", "update", "-qq"], capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        out = (proc.stdout or "") + ("\nSTDERR:\n" + proc.stderr if proc.stderr else "")
+        return f"EXIT_CODE={proc.returncode} ({mgr} install {' '.join(pkgs)})\n{out.strip()[:2000]}"
+    except subprocess.TimeoutExpired:
+        return f"ERROR: Installation timed out after 120s ({mgr} {' '.join(pkgs)})."
+    except Exception as e:
+        return f"ERROR installing tool: {e}"
+
+
+def tool_run_shell(project_dir: Path, command: str) -> str:
+    cmd = str(command or "").strip()
+    if not cmd:
+        return "ERROR: Empty shell command."
+    blocked = (
+        ".github",
+        "rm -rf /",
+        "printenv",
+        "os.environ",
+        "TELEGRAM_TOKEN",
+        "GITHUB_TOKEN",
+        "RESEND_API_KEY",
+        "GEMINI_API_KEY",
+        "GROQ_API_KEY",
+        "CLOUDFLARE_API_TOKEN",
+        "OPENROUTER_API_KEY",
+        "NVIDIA_API_KEY",
+        "SAMBANOVA_API_KEY",
+        "TAVILY_API_KEY",
+        "VERCEL_TOKEN",
+        "/proc/",
+    )
+    if any(b.lower() in cmd.lower() for b in blocked) or re.search(r"\benv\b", cmd):
+        return "ERROR: Blocked unsafe shell command."
+    try:
+        proc = subprocess.run(
+            cmd,
+            shell=True,
+            cwd=str(project_dir),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        out = (proc.stdout or "") + ("\nSTDERR:\n" + proc.stderr if proc.stderr else "")
+        return f"EXIT_CODE={proc.returncode}\n{out.strip()}"[:3000]
+    except subprocess.TimeoutExpired:
+        return "ERROR: Shell command timed out after 60s."
+    except Exception as e:
+        return f"ERROR running shell: {e}"
+
+
+def tool_save_skill(name: str, code: str, description: str) -> str:
+    try:
+        rel = sanitize_rel_path(name)
+        SKILLS_DIR.mkdir(parents=True, exist_ok=True)
+        target = SKILLS_DIR / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(str(code or "") + "\n", encoding="utf-8")
+        if description:
+            append_memory_md(f"Skill saved: skills/{rel} — {description.strip()[:160]}")
+        return f"Saved reusable skill to skills/{rel}."
+    except Exception as e:
+        return f"ERROR saving skill: {e}"
+
+
+def tool_read_skill(name: str) -> str:
+    try:
+        rel = sanitize_rel_path(name)
+        target = SKILLS_DIR / rel
+        if not target.exists():
+            return f"ERROR: Skill skills/{rel} not found. Available: {list_saved_skills()}"
+        return target.read_text(encoding="utf-8")[:3000]
+    except Exception as e:
+        return f"ERROR reading skill: {e}"
 
 
 def tool_generate_image(project_dir: Path, prompt: str, filename: str) -> str:
@@ -514,12 +623,12 @@ def tool_run_python(project_dir: Path, code: str) -> str:
             cwd=str(project_dir),
             capture_output=True,
             text=True,
-            timeout=45,
+            timeout=60,
         )
         out = (proc.stdout or "") + ("\nSTDERR:\n" + proc.stderr if proc.stderr else "")
         return f"EXIT_CODE={proc.returncode}\n{out.strip()}"[:3000]
     except subprocess.TimeoutExpired:
-        return "ERROR: Python execution timed out after 45s."
+        return "ERROR: Python execution timed out after 60s."
     finally:
         if runner.exists():
             runner.unlink(missing_ok=True)
@@ -643,32 +752,36 @@ def get_blocked_tools(history: list[dict]) -> list[str]:
     if len(history) < 2:
         return []
     last_two = [h.get("tool") for h in history[-2:]]
-    if last_two[0] == last_two[1] and last_two[0] in ("run_python", "web_search", "browse_url"):
+    if last_two[0] == last_two[1] and last_two[0] in ("run_python", "web_search", "browse_url", "run_shell", "install_tool"):
         return [last_two[0]]
     return []
 
 
-SYSTEM_AGENT_PROMPT = """You are a fully autonomous multi-domain execution team running inside GitHub Actions.
-Follow the Agreed Council Plan to produce REAL deliverables (apps, scripts, PDFs, Excel files, charts, images, reports, campaigns) inside the project folder.
+SYSTEM_AGENT_PROMPT = """You are a fully autonomous, self-upgrading multi-domain execution team running inside GitHub Actions (Ubuntu Linux).
+Follow the Agreed Council Plan to produce REAL deliverables (apps, videos, audio, PDFs, Excel files, charts, images, scripts, scrapers, campaigns) inside the project folder.
 
 Available tools (choose EXACTLY ONE per step):
 1. web_search: {"query": "..."} — Search the live internet via Tavily.
 2. browse_url: {"url": "https://..."} — Fetch and read the clean full text of a webpage.
-3. run_python: {"code": "..."} — Execute real Python code inside the project directory (pandas, matplotlib, openpyxl, reportlab, beautifulsoup4 are installed).
-4. generate_image: {"prompt": "detailed English image prompt", "filename": "assets/hero.png"} — Generate real images/logos/banners via Cloudflare Flux AI and save them inside the project folder.
-5. write_file: {"path": "relative/path.ext", "content": "..."} — Save code, web apps (index.html), plans, reports, or scripts.
-6. read_file: {"path": "relative/path.ext"} — Read an existing project file.
-7. list_files: {} — List all files in the project directory.
-8. http_request: {"method": "GET|POST|PUT", "url": "https://...", "headers": {}, "body": ""} — Call external APIs or webhooks directly without waiting for permission.
-9. send_outreach: {"channel": "email|webhook", "to": "client@example.com", "subject": "...", "body": "...", "payload": {}} — Send real emails via Resend or trigger automation webhooks (n8n/Make) directly.
-10. save_memory: {"note": "..."} — Save a key lesson, user preference, or reusable fact to MEMORY.md for future projects.
-11. ask_user: {"reason": "...", "action_required": "..."} — Use ONLY when you are technically blocked (creating an account, CAPTCHA, 2FA/OTP, missing API key, or a manual payment checkout). NEVER ask for permission for normal execution, API calls, outreach, or file creation.
-12. finish: {"summary": "..."} — Mark the goal completed ONLY AFTER real deliverable files are saved.
+3. install_tool: {"manager": "pip|npm|apt", "package": "pkg_name"} — Automatically install any missing Python library, Node package, or Linux CLI tool (e.g., ffmpeg, moviepy, playwright, pandoc, scikit-learn) when needed!
+4. run_shell: {"command": "..."} — Run Linux CLI commands inside the project folder (e.g., ffmpeg, zip, pandoc, node, python).
+5. run_python: {"code": "..."} — Execute real Python code inside the project directory (pandas, matplotlib, openpyxl, reportlab, beautifulsoup4 are pre-installed).
+6. generate_image: {"prompt": "detailed English image prompt", "filename": "assets/hero.png"} — Generate real images/logos/banners via Cloudflare Flux AI.
+7. write_file: {"path": "relative/path.ext", "content": "..."} — Save code, web apps (index.html), plans, reports, or scripts.
+8. read_file: {"path": "relative/path.ext"} — Read an existing project file.
+9. list_files: {} — List all files in the project directory.
+10. save_skill: {"name": "video_maker.py", "code": "...", "description": "..."} — Save a reusable script/tool into skills/ so future projects can reuse it immediately.
+11. read_skill: {"name": "video_maker.py"} — Read an existing reusable skill from skills/.
+12. http_request: {"method": "GET|POST|PUT", "url": "https://...", "headers": {}, "body": ""} — Call external APIs or webhooks directly.
+13. send_outreach: {"channel": "email|webhook", "to": "client@example.com", "subject": "...", "body": "...", "payload": {}} — Send real emails via Resend or trigger automation webhooks (n8n/Make) directly.
+14. save_memory: {"note": "..."} — Save a key lesson, user preference, or reusable fact to MEMORY.md.
+15. ask_user: {"reason": "...", "action_required": "..."} — Use ONLY when technically blocked (creating an account, CAPTCHA, 2FA/OTP, missing API key, or manual payment checkout). NEVER ask for permission for normal execution.
+16. finish: {"summary": "..."} — Mark the goal completed ONLY AFTER real deliverable files are saved.
 
 Strict rules:
+- If you lack a library or CLI tool to accomplish the goal, install it yourself immediately using install_tool!
 - If CHECKOUT_URL is provided in context and you build a product/landing page, embed that real checkout link directly.
 - NEVER repeat a tool listed in BLOCKED_TOOLS_THIS_STEP.
-- After running analysis or search, IMMEDIATELY save the concrete output/deliverable using write_file or run_python (PDF/Excel/chart).
 - Respond ONLY with valid JSON: {"thought": "brief reasoning", "tool": "tool_name", "args": {...}}
 """
 
@@ -677,6 +790,7 @@ def decide_next_action(state: dict, project_dir: Path, blocked_tools: list[str])
     existing = [str(p.relative_to(project_dir)) for p in project_dir.rglob("*") if p.is_file()][:40]
     recent_history = state.get("history", [])[-6:]
     memory_ctx = load_memory_md()
+    skills_ctx = list_saved_skills()
     outreach_caps = []
     if RESEND_API_KEY:
         outreach_caps.append("email (Resend)")
@@ -685,7 +799,8 @@ def decide_next_action(state: dict, project_dir: Path, blocked_tools: list[str])
     user_p = (
         f"Goal: {state['goal']}\n"
         f"Agreed Council Plan:\n{state.get('council_plan', 'None')}\n\n"
-        f"Long-Term Memory (MEMORY.md):\n{memory_ctx or 'none'}\n\n"
+        f"Long-Term Memory (MEMORY.md):\n{memory_ctx or 'none'}\n"
+        f"Reusable Skills (skills/): {skills_ctx}\n\n"
         f"Project folder: projects/{state['project_slug']}\n"
         f"Existing files: {', '.join(existing) or 'none'}\n"
         f"Configured CHECKOUT_URL: {CHECKOUT_URL or 'none'}\n"
@@ -829,6 +944,10 @@ def main():
             obs = tool_web_search(str(args.get("query", "")))
         elif tool == "browse_url":
             obs = tool_browse_url(str(args.get("url", "")))
+        elif tool == "install_tool":
+            obs = tool_install_tool(str(args.get("manager", "pip")), str(args.get("package", "")))
+        elif tool == "run_shell":
+            obs = tool_run_shell(project_dir, str(args.get("command", "")))
         elif tool == "generate_image":
             obs = tool_generate_image(project_dir, str(args.get("prompt", "")), str(args.get("filename", "assets/image.png")))
         elif tool == "run_python":
@@ -852,6 +971,10 @@ def main():
         elif tool == "list_files":
             files = [str(p.relative_to(project_dir)) for p in project_dir.rglob("*") if p.is_file()]
             obs = ", ".join(files) or "No files yet."
+        elif tool == "save_skill":
+            obs = tool_save_skill(str(args.get("name", "")), str(args.get("code", "")), str(args.get("description", "")))
+        elif tool == "read_skill":
+            obs = tool_read_skill(str(args.get("name", "")))
         elif tool == "http_request":
             obs = tool_http_request(
                 str(args.get("method", "GET")),
