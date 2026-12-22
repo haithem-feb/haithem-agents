@@ -978,12 +978,10 @@ def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_slides: int
     target_h = int(sl_img.height * (target_w / sl_img.width))
     sl_img = sl_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
-    # توسيط الشريحة عمودياً بدقة بدون أي نصوص أو إعلانات
     y_slide = (1920 - target_h) // 2
     draw.rounded_rectangle([24, y_slide - 6, 1056, y_slide + target_h + 6], radius=20, fill=theme["accent"])
     canvas.paste(sl_img, (30, y_slide))
 
-    # شريط تقدم نحيف جداً أعلى الشريحة فقط
     bar_w = int(1020 * ((slide_idx + 1) / max(1, total_slides)))
     draw.rounded_rectangle([30, y_slide - 28, 1050, y_slide - 20], radius=4, fill=theme["card"])
     draw.rounded_rectangle([30, y_slide - 28, 30 + bar_w, y_slide - 20], radius=4, fill=theme["accent"])
@@ -1084,11 +1082,16 @@ def get_zernio_tiktok_account_id() -> str:
             headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "User-Agent": "Mozilla/5.0"},
         )
         with urllib.request.urlopen(req, timeout=25) as res:
-            data = json.loads(res.read().decode("utf-8", errors="ignore"))
+            raw = res.read().decode("utf-8", errors="ignore")
+            print("[ZERNIO_ACCOUNTS_RAW]", raw[:600])
+            data = json.loads(raw)
         accounts = data if isinstance(data, list) else (data.get("accounts") or data.get("data") or [])
         for acc in accounts:
-            if str(acc.get("platform", "")).lower() == "tiktok":
-                return str(acc.get("_id") or acc.get("id") or acc.get("accountId") or "").strip()
+            plat = str(acc.get("platform") or acc.get("provider") or acc.get("network") or "").lower()
+            if "tiktok" in plat:
+                acc_id = str(acc.get("_id") or acc.get("id") or acc.get("accountId") or "").strip()
+                if acc_id:
+                    return acc_id
     except Exception as e:
         print(f"[ZERNIO_ACC_ERR] {e}")
     return ""
