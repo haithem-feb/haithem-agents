@@ -98,7 +98,7 @@ def tavily_research(query: str) -> tuple[str, list[str]]:
     if not TAVILY_API_KEY or not query:
         return "No live web search available.", []
     payload = {"api_key": TAVILY_API_KEY, "query": query, "search_depth": "basic", "max_results": 4, "include_answer": True}
-    req = urllib.request.Request("https://api.tavily.com/search", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+    req = urllib.request.Request("https://api.tavily.com/search", data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
     try:
         with urllib.request.urlopen(req, timeout=25) as res:
             data = json.loads(res.read().decode("utf-8", errors="ignore"))
@@ -116,38 +116,73 @@ def tavily_research(query: str) -> tuple[str, list[str]]:
 
 # ================= استدعاء النماذج والصور =================
 def ask_llm_json(prompt: str) -> dict:
+    ua = {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+    # 1) Gemini (اكتشاف تلقائي للنموذج المتاح لمنع 404)
     if GEMINI_API_KEY:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"},
-        }
-        req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
         try:
+            list_req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}",
+                headers={"User-Agent": ua["User-Agent"]},
+            )
+            with urllib.request.urlopen(list_req, timeout=20) as r:
+                models = json.loads(r.read().decode()).get("models", [])
+            model_name = next(
+                (
+                    m["name"] for m in models
+                    if "generateContent" in (m.get("supportedGenerationMethods") or [])
+                    and re.search(r"flash", m.get("name", ""), re.I)
+                    and not re.search(r"tts|image|audio|embedding|live", m.get("name", ""), re.I)
+                ),
+                "models/gemini-2.0-flash",
+            )
+            url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={GEMINI_API_KEY}"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"},
+            }
+            req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=ua)
             with urllib.request.urlopen(req, timeout=45) as res:
                 raw = json.loads(res.read().decode())["candidates"][0]["content"]["parts"][0]["text"]
-            return json.loads(raw)
+            m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+            return json.loads(m.group(0) if m else raw)
         except Exception as e:
             print(f"[GEMINI_FALLBACK] {e}")
 
+    # 2) Groq (مع User-Agent لمنع 403)
     if GROQ_API_KEY:
-        url = "https://api.groq.com/openai/v1/chat/completions"
+        try:
+            url = "https://api.groq.com/openai/v1/chat/completions"
+            headers = dict(ua, Authorization=f"Bearer {GROQ_API_KEY}")
+            payload = {
+                "model": "llama-3.3-70b-versatile",
+                "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}],
+                "temperature": 0.6,
+            }
+            req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
+            with urllib.request.urlopen(req, timeout=45) as res:
+                raw = json.loads(res.read().decode())["choices"][0]["message"]["content"]
+            m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+            return json.loads(m.group(0))
+        except Exception as e:
+            print(f"[GROQ_FALLBACK] {e}")
+
+    # 3) Cloudflare AI (احتياطي ثالث)
+    if CF_API_TOKEN and CF_ACCOUNT_ID:
+        url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions"
+        headers = dict(ua, Authorization=f"Bearer {CF_API_TOKEN}")
         payload = {
-            "model": "llama-3.3-70b-versatile",
+            "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
             "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}],
             "temperature": 0.6,
         }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {GROQ_API_KEY}"},
-        )
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
         with urllib.request.urlopen(req, timeout=45) as res:
             raw = json.loads(res.read().decode())["choices"][0]["message"]["content"]
         m = re.search(r"\{.*\}", raw, flags=re.DOTALL)
         return json.loads(m.group(0))
 
-    raise RuntimeError("No GEMINI_API_KEY or GROQ_API_KEY configured.")
+    raise RuntimeError("All LLM providers failed.")
 
 
 def generate_cf_image(prompt: str, out_path: Path) -> Path | None:
@@ -259,7 +294,7 @@ Generate exactly {content_slides_count} content slides inside "slides". Include 
     return plan
 
 
-# ================= الوكيل 2: Visual PPTX Designer (مع حماية ضد تداخل النصوص) =================
+# ================= الوكيل 2: Visual PPTX Designer =================
 def add_slide_transition(slide, transition_name: str):
     xml = f'<p:transition {nsdecls("p")} spd="med"><p:{transition_name}/></p:transition>'
     slide._element.append(parse_xml(xml))
@@ -473,7 +508,6 @@ def compose_tiktok_frame(slide_img_path: Path, hook_text: str, theme: dict, out_
     canvas = Image.new("RGB", (1080, 1920), theme["bg"])
     draw = ImageDraw.Draw(canvas)
 
-    # وضع الشريحة في المنتصف بإطار أنيق
     sl_img = Image.open(slide_img_path).convert("RGB")
     target_w = 1020
     target_h = int(sl_img.height * (target_w / sl_img.width))
@@ -487,7 +521,6 @@ def compose_tiktok_frame(slide_img_path: Path, hook_text: str, theme: dict, out_
     f_cta = ImageFont.truetype(font_path, 42) if font_path else ImageFont.load_default()
     f_sub = ImageFont.truetype(font_path, 34) if font_path else ImageFont.load_default()
 
-    # الأعلى: الخطاف (Hook)
     hook_lines = textwrap.wrap(hook_text or "عرض بوربوينت احترافي لبحثك الجامعي", width=24)[:2]
     y_top = 240
     for ln in hook_lines:
@@ -497,7 +530,6 @@ def compose_tiktok_frame(slide_img_path: Path, hook_text: str, theme: dict, out_
         draw.text(((1080 - w) // 2, y_top), shaped, fill=theme["text"], font=f_hook)
         y_top += 85
 
-    # الأسفل: بطاقة السعر والدعوة للطلب
     y_box = y_slide + target_h + 90
     draw.rounded_rectangle([90, y_box, 990, y_box + 230], radius=28, fill=theme["card"], outline=theme["accent"], width=4)
 
@@ -531,7 +563,6 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     if not imgs:
         raise RuntimeError("No slide images generated.")
 
-    # توليد التعليق الصوتي وقياس مدته الدقيقة
     voice_path = work_dir / "voiceover.mp3"
     voice_script = plan.get("voiceover_script", "").strip()
     has_audio = False
@@ -545,7 +576,6 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     total_duration = get_audio_duration(voice_path) if has_audio else (len(imgs) * 2.2)
     per_slide_sec = max(1.6, round(total_duration / len(imgs), 2))
 
-    # تركيب إطارات TikTok العمودية الممتلئة
     frames_txt = work_dir / "frames.txt"
     lines = []
     for i, img in enumerate(imgs):
