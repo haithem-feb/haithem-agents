@@ -798,9 +798,14 @@ def write_plan_md(state: dict):
 def get_blocked_tools(history: list[dict]) -> list[str]:
     if len(history) < 2:
         return []
-    last_two = [h.get("tool") for h in history[-2:]]
-    if last_two[0] == last_two[1] and last_two[0] in ("run_python", "web_search", "browse_url", "run_shell", "install_tool"):
-        return [last_two[0]]
+    last_two = history[-2:]
+    t0, t1 = last_two[0].get("tool"), last_two[1].get("tool")
+    if t0 != t1 or t0 not in ("run_python", "web_search", "browse_url", "run_shell", "install_tool"):
+        return []
+    sig0 = json.dumps(last_two[0].get("args") or {}, sort_keys=True, ensure_ascii=False)
+    sig1 = json.dumps(last_two[1].get("args") or {}, sort_keys=True, ensure_ascii=False)
+    if sig0 == sig1:
+        return [t0]
     return []
 
 
@@ -834,7 +839,7 @@ Commercial Execution Protocol (MANDATORY for business, sales, or money-making go
 
 Strict rules:
 - If you lack a library or CLI tool to accomplish the goal, install it yourself immediately using install_tool!
-- NEVER repeat a tool listed in BLOCKED_TOOLS_THIS_STEP.
+- NEVER repeat a tool with identical args listed in BLOCKED_TOOLS_THIS_STEP.
 - Respond ONLY with valid JSON: {"thought": "brief reasoning", "tool": "tool_name", "args": {...}}
 """
 
@@ -859,7 +864,7 @@ def decide_next_action(state: dict, project_dir: Path, blocked_tools: list[str])
         f"Configured CHECKOUT_URL: {CHECKOUT_URL or 'none'}\n"
         f"Configured send_outreach channels: {', '.join(outreach_caps) or 'none'}\n"
         f"Steps used: {state.get('current_index', 0)}/{MAX_TOTAL_STEPS}\n"
-        f"BLOCKED_TOOLS_THIS_STEP (DO NOT USE): {', '.join(blocked_tools) or 'none'}\n"
+        f"BLOCKED_TOOLS_THIS_STEP (DO NOT REPEAT WITH SAME ARGS): {', '.join(blocked_tools) or 'none'}\n"
         f"User replies: {' | '.join(state.get('user_replies', [])[-5:]) or 'none'}\n"
         f"Recent steps & observations:\n{json.dumps(recent_history, ensure_ascii=False, indent=2)}\n\n"
         "Choose the single best next tool call as JSON. If deliverables are ready, call finish."
@@ -964,12 +969,12 @@ def main():
         if tool in blocked_tools:
             state["status"] = "waiting_for_user"
             state["approval_request"] = {
-                "reason": f"النموذج ({provider}) أصرّ على تكرار الأداة `{tool}` رغم المنع.",
+                "reason": f"النموذج ({provider}) أصرّ على تكرار الأداة `{tool}` بنفس المعطيات رغم المنع.",
                 "action_required": "أرسل `/team approve` مع توجيه واضح (مثلاً: احفظ النتيجة في ملف وانهِ المهمة).",
             }
             write_plan_md(state)
             save_state(state)
-            notify(f"🛑 توقف لمنع التكرار: النموذج `{provider}` حاول تكرار `{tool}` للمرة الثالثة على التوالي.")
+            notify(f"🛑 توقف لمنع التكرار: النموذج `{provider}` حاول تكرار `{tool}` بنفس المعطيات.")
             return
 
         if tool == "ask_user":
@@ -1053,6 +1058,7 @@ def main():
             "step": state["current_index"],
             "provider": provider,
             "tool": tool,
+            "args": args,
             "thought": thought[:250],
             "result": str(obs)[:1200],
         })
