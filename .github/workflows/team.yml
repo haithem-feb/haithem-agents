@@ -45,6 +45,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install Python Libraries (Scraping, Excel, Charts, PDF)
+        run: pip install --quiet beautifulsoup4 pandas matplotlib openpyxl reportlab
+
       - name: Run Autonomous Team Step
         env:
           TEAM_ACTION: ${{ github.event.inputs.action || 'resume' }}
@@ -68,13 +71,13 @@ jobs:
           OUTREACH_WEBHOOK_URL: ${{ secrets.OUTREACH_WEBHOOK_URL }}
         run: python3 team.py
 
-      - name: Commit and Push State & Project Files
+      - name: Commit and Push State, Memory & Project Files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add projects/ team_state.json PLAN.md 2>/dev/null || true
+          git add projects/ team_state.json PLAN.md MEMORY.md 2>/dev/null || true
           if ! git diff --cached --quiet; then
-            git commit -m "Update autonomous team state and project files"
+            git commit -m "Update autonomous team state, memory, and project files"
             git push
           else
             echo "No state or file changes to commit."
