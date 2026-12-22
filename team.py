@@ -1,21 +1,25 @@
 import os
 import re
+import sys
 import json
 import time
+import subprocess
 import urllib.request
 import urllib.error
 from pathlib import Path
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # ================= إعدادات البيئة =================
 GOAL = os.getenv("TEAM_GOAL", "").strip()
 ACTION = os.getenv("TEAM_ACTION", "resume").strip().lower()  # start | resume | status | approve
 USER_REPLY = os.getenv("TEAM_USER_REPLY", "").strip()
 PROJECT_SLUG = os.getenv("TEAM_PROJECT_SLUG", "").strip().lower()
-MAX_STEPS_PER_RUN = int(os.getenv("TEAM_MAX_STEPS", "4"))
+MAX_STEPS_PER_RUN = int(os.getenv("TEAM_MAX_STEPS", "5"))
 
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
+TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 
 KEYS = {
     "groq": os.getenv("GROQ_API_KEY", "").strip(),
@@ -69,7 +73,26 @@ class QuotaPausedError(RuntimeError):
     """يُرفع عند بلوغ حد الحصص (HTTP 429) لإيقاف الجلسة بأمان."""
 
 
-# ================= استدعاء النماذج مع سلسلة احتياطية =================
+def sanitize_rel_path(rel_path: str) -> str:
+    clean = rel_path.strip().lstrip("/\\").replace("\\", "/")
+    if not clean or ".." in clean.split("/"):
+        raise ValueError(f"Unsafe path: {rel_path}")
+    if clean.startswith(BLOCKED_PREFIXES):
+        raise ValueError(f"Blocked path: {rel_path}")
+    return clean
+
+
+def extract_json_block(text: str) -> dict:
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
+    raw = fence.group(1) if fence else text
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start == -1 or end == -1:
+        raise ValueError("No JSON object found in LLM output")
+    return json.loads(raw[start:end + 1])
+
+
+# ================= استدعاء النماذج =================
 def http_post_json(url: str, headers: dict, payload: dict, timeout: int = 75, retries: int = 1) -> dict:
     data = json.dumps(payload).encode("utf-8")
     last_err = None
@@ -112,7 +135,7 @@ def call_openai_compat(url: str, api_key: str, model: str, system_prompt: str, u
             {"role": "user", "content": user_prompt},
         ],
         "temperature": 0.25,
-        "max_tokens": 6000,
+        "max_tokens": 5000,
     }
     res = http_post_json(url, headers, payload)
     return res["choices"][0]["message"]["content"]
@@ -165,7 +188,7 @@ def get_providers():
                 "openrouter/free",
                 s,
                 u,
-                {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem Autonomous Team"},
+                {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem Action Team"},
             ),
         ))
     if KEYS["nvidia"]:
@@ -218,6 +241,127 @@ def ask_llm(system_prompt: str, user_prompt: str) -> tuple[str, str]:
     raise RuntimeError(last_err or "All LLM providers failed")
 
 
+# ================= جلسة المجلس المتوازية (Council Kickoff) =================
+def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
+    """تشغيل حتى 3 نماذج بالتوازي (استراتيجي + ناقد + مهندس) ثم دمج اتفاقهم في خطة تنفيذية."""
+    providers = get_providers()
+    if not providers:
+        raise RuntimeError("No LLM API keys configured")
+
+    roles = [
+        (
+            "Strategist",
+            "You are the Chief Strategist. Propose the highest-leverage, realistic approach to achieve the goal (not limited to websites). Be concrete and concise (max 180 words).",
+        ),
+        (
+            "Critic",
+            "You are the Red-Team Critic. Identify the top 3 failure modes, hidden costs, or unrealistic assumptions in tackling this goal, and how to avoid them (max 180 words).",
+        ),
+        (
+            "Architect",
+            "You are the Lead Systems Engineer. Specify the exact tools (web_search, run_python, write_file, http_request), deliverables, and step-by-step execution order (max 180 words).",
+        ),
+    ]
+
+    selected = []
+    for idx, (role_name, role_prompt) in enumerate(roles):
+        p_name, p_fn = providers[idx % len(providers)]
+        selected.append((role_name, role_prompt, p_name, p_fn))
+
+    debate_notes = []
+
+    def _call_member(item):
+        role_name, role_prompt, p_name, p_fn = item
+        out = p_fn(role_prompt, f"Goal: {goal}")
+        return {"role": role_name, "provider": p_name, "opinion": out.strip()[:1200]}
+
+    with ThreadPoolExecutor(max_workers=len(selected)) as pool:
+        futures = [pool.submit(_call_member, item) for item in selected]
+        for fut in as_completed(futures):
+            try:
+                debate_notes.append(fut.result())
+            except Exception as e:
+                print(f"[COUNCIL_MEMBER_ERR] {e}")
+
+    if not debate_notes:
+        return f"Direct execution plan for: {goal}", []
+
+    debate_text = "\n\n".join(
+        f"[{n['role']} via {n['provider']}]:\n{n['opinion']}" for n in debate_notes
+    )
+    synth_sys = (
+        "You are the Council Chair. Merge the parallel opinions of Strategist, Critic, and Architect into ONE "
+        "sharp, actionable execution plan (5 to 8 numbered steps) using available tools (web_search, run_python, write_file, http_request). "
+        "Keep it under 300 words and reply in the same language as the user's goal."
+    )
+    chair_provider, final_plan = ask_llm(synth_sys, f"Goal: {goal}\n\nCouncil Debate:\n{debate_text}")
+    debate_notes.append({"role": "Chair", "provider": chair_provider, "opinion": final_plan[:1500]})
+    return final_plan, debate_notes
+
+
+# ================= الأدوات الحقيقية =================
+def tool_web_search(query: str) -> str:
+    if not TAVILY_API_KEY:
+        return "ERROR: TAVILY_API_KEY is not configured in GitHub Secrets."
+    payload = {
+        "api_key": TAVILY_API_KEY,
+        "query": query,
+        "search_depth": "basic",
+        "max_results": 5,
+        "include_answer": True,
+    }
+    res = http_post_json("https://api.tavily.com/search", HEADERS_BASE, payload, timeout=30)
+    parts = []
+    if res.get("answer"):
+        parts.append(f"Answer: {res['answer']}")
+    for r in res.get("results", [])[:5]:
+        parts.append(f"- {r.get('title')} ({r.get('url')}): {str(r.get('content', ''))[:300]}")
+    return "\n".join(parts)[:3000] or "No results found."
+
+
+def tool_run_python(project_dir: Path, code: str) -> str:
+    blocked_patterns = (".github", "rm -rf", "shutil.rmtree('/'", "os.environ", "TELEGRAM_TOKEN", "GITHUB_TOKEN")
+    if any(b in code for b in blocked_patterns):
+        return "ERROR: Blocked unsafe Python code pattern."
+    runner = project_dir / "_agent_runner.py"
+    runner.write_text(code, encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(runner.name)],
+            cwd=str(project_dir),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        out = (proc.stdout or "") + ("\nSTDERR:\n" + proc.stderr if proc.stderr else "")
+        return f"EXIT_CODE={proc.returncode}\n{out.strip()}"[:3000]
+    except subprocess.TimeoutExpired:
+        return "ERROR: Python execution timed out after 30s."
+    finally:
+        if runner.exists():
+            runner.unlink(missing_ok=True)
+
+
+def tool_http_request(method: str, url: str, headers: dict | None, body: str | None) -> str:
+    method = (method or "GET").upper()
+    if not url.startswith(("http://", "https://")):
+        return "ERROR: URL must start with http:// or https://"
+    req_headers = {"User-Agent": HEADERS_BASE["User-Agent"]}
+    if isinstance(headers, dict):
+        req_headers.update({str(k): str(v) for k, v in headers.items()})
+    data = body.encode("utf-8") if body else None
+    req = urllib.request.Request(url, data=data, headers=req_headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=25) as res:
+            raw = res.read().decode("utf-8", errors="ignore")
+            return f"HTTP {res.status}\n{raw[:2500]}"
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="ignore")[:1000]
+        return f"HTTP_ERROR {e.code}\n{err_body}"
+    except Exception as e:
+        return f"ERROR: {e}"
+
+
 # ================= إدارة الحالة والخطة =================
 def load_state() -> dict:
     if STATE_FILE.exists():
@@ -226,11 +370,14 @@ def load_state() -> dict:
         except Exception:
             pass
     return {
-        "status": "idle",  # idle | running | paused | waiting_for_user | completed | failed
+        "status": "idle",
         "project_slug": "",
         "goal": "",
+        "council_plan": "",
+        "council_debate": [],
         "tasks": [],
         "current_index": 0,
+        "history": [],
         "approval_request": None,
         "user_replies": [],
         "pause_reason": "",
@@ -245,17 +392,18 @@ def save_state(state: dict):
 
 def write_plan_md(state: dict):
     lines = [
-        "# Autonomous Team Plan",
+        "# Autonomous Council & Action Team",
         f"- **Project**: `{state.get('project_slug') or 'none'}`",
         f"- **Status**: `{state.get('status')}`",
+        f"- **Steps Executed**: `{state.get('current_index', 0)}`",
         f"- **Updated**: `{state.get('updated_at')}`",
         f"- **Goal**: {state.get('goal') or '-'}",
-        "",
-        "## Tasks",
     ]
-    for i, t in enumerate(state.get("tasks", []), 1):
-        marker = {"done": "x", "in_progress": "/", "waiting_for_user": "!", "pending": " "}.get(t.get("status"), " ")
-        lines.append(f"- [{marker}] **{i}. {t.get('file')}** — {t.get('description')} (`{t.get('status')}`)")
+    if state.get("council_plan"):
+        lines += ["", "## Agreed Council Plan", state["council_plan"]]
+    lines += ["", "## Execution History"]
+    for i, h in enumerate(state.get("history", [])[-25:], 1):
+        lines.append(f"- **{i}. `{h.get('tool')}`** ({h.get('provider', '-')}) — {h.get('thought', '')[:160]}")
     if state.get("approval_request"):
         req = state["approval_request"]
         lines += [
@@ -267,124 +415,52 @@ def write_plan_md(state: dict):
     PLAN_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def sanitize_rel_path(rel_path: str) -> str:
-    clean = rel_path.strip().lstrip("/\\").replace("\\", "/")
-    if not clean or ".." in clean.split("/"):
-        raise ValueError(f"Unsafe path: {rel_path}")
-    if clean.startswith(BLOCKED_PREFIXES):
-        raise ValueError(f"Blocked path: {rel_path}")
-    return clean
+# ================= عقل الوكيل التنفيذي =================
+SYSTEM_AGENT_PROMPT = """You are an autonomous multi-domain execution team running inside GitHub Actions.
+Follow the Agreed Council Plan to execute real steps toward the user's goal. You are NOT restricted to websites.
+
+Available tools (choose EXACTLY ONE per step):
+1. web_search: {"query": "..."} — Search the live internet via Tavily.
+2. run_python: {"code": "..."} — Execute real Python code inside the project directory.
+3. write_file: {"path": "relative/path.ext", "content": "..."} — Save code, plans, reports, scripts, or assets.
+4. read_file: {"path": "relative/path.ext"} — Read an existing project file.
+5. list_files: {} — List all files in the project directory.
+6. http_request: {"method": "GET|POST", "url": "https://...", "headers": {}, "body": ""} — Call external APIs/webhooks (POST/PUT/DELETE require user approval).
+7. ask_user: {"reason": "...", "action_required": "..."} — Pause and ask the user for approval, accounts, API keys, or commercial decisions.
+8. finish: {"summary": "..."} — Mark the goal completed when real deliverables are ready.
+
+Strict rules:
+- Respond ONLY with valid JSON: {"thought": "brief reasoning", "tool": "tool_name", "args": {...}}
+- Never access .github/, .git/, node_modules/, .vercel/, or request credit card numbers/passwords.
+- For any live commercial outreach, paid ad launch, or account creation, use ask_user first.
+"""
 
 
-def extract_json_block(text: str) -> dict:
-    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
-    raw = fence.group(1) if fence else text
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end == -1:
-        raise ValueError("No JSON object found in LLM output")
-    return json.loads(raw[start:end + 1])
-
-
-# ================= التخطيط وتنفيذ الملفات =================
-def create_tasks_for_goal(goal: str) -> list[dict]:
-    sys_p = (
-        "You are a technical planner. Break the user goal into 4 to 8 concrete file tasks for a web/app project. "
-        "Respond ONLY with JSON: {\"tasks\": [{\"file\": \"index.html\", \"description\": \"...\", \"needs_approval\": false}]}. "
-        "Never use .github/, .git/, node_modules/, or .vercel/."
-    )
-    _, raw = ask_llm(sys_p, f"Goal: {goal}")
-    data = extract_json_block(raw)
-    tasks = []
-    for item in data.get("tasks", []):
-        rel = sanitize_rel_path(str(item.get("file", "")))
-        tasks.append({
-            "file": rel,
-            "description": str(item.get("description", "Implement module")).strip(),
-            "needs_approval": bool(item.get("needs_approval", False)),
-            "status": "pending",
-            "attempts": 0,
-        })
-    if not tasks:
-        tasks = [
-            {"file": "index.html", "description": "Main UI entry", "needs_approval": False, "status": "pending", "attempts": 0},
-            {"file": "css/style.css", "description": "Stylesheet", "needs_approval": False, "status": "pending", "attempts": 0},
-            {"file": "js/app.js", "description": "Application logic", "needs_approval": False, "status": "pending", "attempts": 0},
-        ]
-    return tasks
-
-
-def needs_human_approval(goal: str, task: dict, user_replies: list[str]) -> tuple[bool, str, str]:
-    task_file = task.get("file", "")
-    approved_tag = f"approved:{task_file}".lower()
-    if any(approved_tag in r.lower() or "موافق" in r or "approve" in r.lower() for r in user_replies):
-        return False, "", ""
-
-    text = f"{goal} {task_file} {task.get('description', '')}".lower()
-
-    # 1) منع تام لأي معالجة مباشرة للبطاقات البنكية أو بيانات حساسة
-    forbidden_financial = (
-        "credit card", "card number", "cvv", "iban", "bank password",
-        "بطاقة بنكية", "رقم البطاقة",
-    )
-    if any(k in text for k in forbidden_financial):
-        return (
-            True,
-            f"تنبيه أمان مالي في `{task_file}`: يُمنع التعامل مع بيانات البطاقات البنكية مباشرة. يجب الاعتماد على بوابات دفع وفواتير (مثل Chargily Pay).",
-            "عدّل التوجيه أو أرسل `/team approve موافق` مع تأكيد استخدام بوابة دفع/فواتير فقط.",
-        )
-
-    # 2) اشتراط موافقة مسبقة قبل المراسلات التجارية أو الحملات أو بوابات الدفع
-    commercial_keywords = (
-        "send email", "cold outreach", "contact clients", "whatsapp", "campaign",
-        "publish ad", "social post", "pricing", "invoice", "payment gateway",
-        "chargily", "stripe", "create account", "login",
-        "إرسال عرض", "مراسلة العملاء", "حملة", "إعلان", "فاتورة", "دفع", "فتح حساب",
-    )
-    if task.get("needs_approval") or any(k in text for k in commercial_keywords):
-        return (
-            True,
-            f"إجراء تجاري/خارجي يتطلب موافقتك المسبقة قبل التنفيذ: `{task_file}`.",
-            "راجع الخطة في PLAN.md ثم أرسل `/team approve موافق` في تيليغرام للمتابعة.",
-        )
-
-    return False, "", ""
-
-
-def generate_file_content(state: dict, task: dict) -> tuple[str, str]:
-    project_dir = Path("projects") / state["project_slug"]
-    existing_files = []
-    if project_dir.exists():
-        existing_files = [str(p.relative_to(project_dir)) for p in project_dir.rglob("*") if p.is_file()]
-
-    sys_p = (
-        "You are a senior software engineer executing one file task at a time. "
-        "Return ONLY the raw file content for the requested file without markdown fences or commentary."
-    )
+def decide_next_action(state: dict, project_dir: Path) -> tuple[str, dict]:
+    existing = [str(p.relative_to(project_dir)) for p in project_dir.rglob("*") if p.is_file()][:40]
+    recent_history = state.get("history", [])[-8:]
     user_p = (
         f"Goal: {state['goal']}\n"
-        f"Target file: {task['file']}\n"
-        f"Task description: {task['description']}\n"
-        f"Existing files in project: {', '.join(existing_files) or 'none'}\n"
-        f"User replies/context: {' | '.join(state.get('user_replies', [])[-3:]) or 'none'}"
+        f"Agreed Council Plan:\n{state.get('council_plan', 'None')}\n\n"
+        f"Project folder: projects/{state['project_slug']}\n"
+        f"Existing files: {', '.join(existing) or 'none'}\n"
+        f"User replies/approvals: {' | '.join(state.get('user_replies', [])[-5:]) or 'none'}\n"
+        f"Recent steps & observations:\n{json.dumps(recent_history, ensure_ascii=False, indent=2)}\n\n"
+        "Decide the single best next tool call as JSON."
     )
-    provider, content = ask_llm(sys_p, user_p)
-    fence = re.match(r"^```[a-zA-Z0-9_-]*\n(.*?)```$", content, flags=re.DOTALL)
-    if fence:
-        content = fence.group(1).strip()
-    return provider, content.strip()
+    provider, raw = ask_llm(SYSTEM_AGENT_PROMPT, user_p)
+    return provider, extract_json_block(raw)
 
 
-# ================= الحلقة الرئيسية =================
 def main():
     state = load_state()
 
     if ACTION == "status":
         notify(
-            f"📊 حالة الفريق المستقل:\n"
+            f"📊 حالة الفريق التنفيذي:\n"
             f"- المشروع: `{state.get('project_slug') or '-'}`\n"
             f"- الحالة: `{state.get('status')}`\n"
-            f"- التقدّم: {state.get('current_index', 0)}/{len(state.get('tasks', []))}"
+            f"- الخطوات المنفذة: {state.get('current_index', 0)}"
         )
         return
 
@@ -399,13 +475,17 @@ def main():
             notify("❌ تم طلب start بدون تحديد TEAM_GOAL.")
             raise SystemExit(1)
         slug = PROJECT_SLUG or slugify(GOAL)
-        tasks = create_tasks_for_goal(GOAL)
+        notify(f"🏛️ بدأت جلسة نقاش المجلس المتوازية (الاستراتيجي + الناقد + المهندس) للمشروع `{slug}`...")
+        council_plan, debate_notes = run_council_kickoff(GOAL)
         state = {
             "status": "running",
             "project_slug": slug,
             "goal": GOAL,
-            "tasks": tasks,
+            "council_plan": council_plan,
+            "council_debate": debate_notes,
+            "tasks": [],
             "current_index": 0,
+            "history": [],
             "approval_request": None,
             "user_replies": [],
             "pause_reason": "",
@@ -413,7 +493,8 @@ def main():
         }
         write_plan_md(state)
         save_state(state)
-        notify(f"🧭 بدأ الفريق المستقل للمشروع `{slug}` ({len(tasks)} ملفات).")
+        members_str = ", ".join(f"{n['role']}({n['provider']})" for n in debate_notes)
+        notify(f"🧭 اتفق المجلس ({members_str}) على الخطة:\n\n{council_plan[:2800]}")
 
     elif ACTION in ("resume", "approve"):
         if state.get("status") in ("idle", "completed"):
@@ -430,84 +511,108 @@ def main():
     project_dir = Path("projects") / (state.get("project_slug") or "default-project")
     project_dir.mkdir(parents=True, exist_ok=True)
 
-    steps_done = 0
-    tasks = state.get("tasks", [])
-    idx = state.get("current_index", 0)
+    approved_external = any("موافق" in r or "approve" in r.lower() for r in state.get("user_replies", []))
 
-    while idx < len(tasks) and steps_done < MAX_STEPS_PER_RUN:
-        task = tasks[idx]
-        if task.get("status") == "done":
-            idx += 1
-            continue
-
-        needs_appr, reason, action_req = needs_human_approval(state.get("goal", ""), task, state.get("user_replies", []))
-        if needs_appr:
-            task["status"] = "waiting_for_user"
-            state["status"] = "waiting_for_user"
-            state["current_index"] = idx
-            state["approval_request"] = {"file": task["file"], "reason": reason, "action_required": action_req}
-            write_plan_md(state)
-            save_state(state)
-            notify(
-                f"🛑 waiting_for_user\n"
-                f"المشروع: `{state['project_slug']}`\n"
-                f"الملف: `{task['file']}`\n"
-                f"السبب: {reason}\n"
-                f"الإجراء: {action_req}"
-            )
-            return
-
-        task["status"] = "in_progress"
-        task["attempts"] = task.get("attempts", 0) + 1
-        state["current_index"] = idx
-        write_plan_md(state)
-        save_state(state)
-
+    for _ in range(MAX_STEPS_PER_RUN):
         try:
-            provider, content = generate_file_content(state, task)
-            target = project_dir / sanitize_rel_path(task["file"])
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content + "\n", encoding="utf-8")
-
-            task["status"] = "done"
-            idx += 1
-            steps_done += 1
-            state["current_index"] = idx
-            write_plan_md(state)
-            save_state(state)
-            notify(f"✅ [{provider}] أنجز `{task['file']}` ({idx}/{len(tasks)}).")
+            provider, decision = decide_next_action(state, project_dir)
         except QuotaPausedError as e:
-            task["status"] = "pending"
             state["status"] = "paused"
-            state["current_index"] = idx
             state["pause_reason"] = str(e)
             write_plan_md(state)
             save_state(state)
-            notify(f"⏸️ paused بسبب حدود الحصص ({e}). سيُستأنف تلقائياً عبر Cron.")
+            notify(f"⏸️ توقف مؤقت (paused) بسبب حدود الحصص: {e}")
             return
         except Exception as e:
-            task["status"] = "pending"
             state["status"] = "paused"
-            state["current_index"] = idx
             state["pause_reason"] = str(e)
             write_plan_md(state)
             save_state(state)
-            notify(f"⚠️ توقف مؤقت (paused) عند `{task['file']}`: {e}")
+            notify(f"⚠️ توقف مؤقت (paused): {e}")
             return
 
-    if idx >= len(tasks):
-        state["status"] = "completed"
-        state["current_index"] = len(tasks)
+        thought = str(decision.get("thought", "")).strip()
+        tool = str(decision.get("tool", "")).strip().lower()
+        args = decision.get("args") or {}
+
+        if tool == "ask_user":
+            reason = str(args.get("reason", "موافقة مطلوبة")).strip()
+            action_req = str(args.get("action_required", "أرسل /team approve موافق")).strip()
+            state["status"] = "waiting_for_user"
+            state["approval_request"] = {"reason": reason, "action_required": action_req}
+            state["history"].append({"tool": "ask_user", "provider": provider, "thought": thought, "result": reason})
+            write_plan_md(state)
+            save_state(state)
+            notify(f"🛑 waiting_for_user\nالمشروع: `{state['project_slug']}`\nالسبب: {reason}\nالإجراء: {action_req}")
+            return
+
+        if tool == "finish":
+            summary = str(args.get("summary", "اكتمل التنفيذ.")).strip()
+            state["status"] = "completed"
+            state["history"].append({"tool": "finish", "provider": provider, "thought": thought, "result": summary})
+            write_plan_md(state)
+            save_state(state)
+            notify(f"🎉 اكتمل الفريق التنفيذي للمشروع `{state['project_slug']}`!\n\n{summary}")
+            return
+
+        if tool == "web_search":
+            obs = tool_web_search(str(args.get("query", "")))
+        elif tool == "run_python":
+            obs = tool_run_python(project_dir, str(args.get("code", "")))
+        elif tool == "write_file":
+            try:
+                rel = sanitize_rel_path(str(args.get("path", "")))
+                target = project_dir / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(str(args.get("content", "")) + "\n", encoding="utf-8")
+                obs = f"Wrote {rel} successfully."
+            except Exception as e:
+                obs = f"ERROR: {e}"
+        elif tool == "read_file":
+            try:
+                rel = sanitize_rel_path(str(args.get("path", "")))
+                target = project_dir / rel
+                obs = target.read_text(encoding="utf-8")[:2500] if target.exists() else "ERROR: File not found."
+            except Exception as e:
+                obs = f"ERROR: {e}"
+        elif tool == "list_files":
+            files = [str(p.relative_to(project_dir)) for p in project_dir.rglob("*") if p.is_file()]
+            obs = ", ".join(files) or "No files yet."
+        elif tool == "http_request":
+            method = str(args.get("method", "GET")).upper()
+            url = str(args.get("url", ""))
+            if method != "GET" and not approved_external:
+                state["status"] = "waiting_for_user"
+                state["approval_request"] = {
+                    "reason": f"طلب إرسال خارجي ({method} إلى {url}) يتطلب موافقتك.",
+                    "action_required": "أرسل `/team approve موافق` للسماح بالطلب.",
+                }
+                write_plan_md(state)
+                save_state(state)
+                notify(f"🛑 waiting_for_user\nطلب إرسال خارجي: `{method} {url}`\nأرسل `/team approve موافق` للمتابعة.")
+                return
+            obs = tool_http_request(method, url, args.get("headers"), args.get("body"))
+        else:
+            obs = f"ERROR: Unknown tool '{tool}'."
+
+        state["current_index"] = state.get("current_index", 0) + 1
+        state["history"].append({
+            "step": state["current_index"],
+            "provider": provider,
+            "tool": tool,
+            "thought": thought[:300],
+            "result": str(obs)[:1200],
+        })
+        state["history"] = state["history"][-20:]
         write_plan_md(state)
         save_state(state)
-        notify(f"🎉 اكتمل الفريق المستقل للمشروع `{state['project_slug']}` ({len(tasks)} ملفات).")
-    else:
-        state["status"] = "paused"
-        state["current_index"] = idx
-        state["pause_reason"] = f"Reached session step cap ({MAX_STEPS_PER_RUN})"
-        write_plan_md(state)
-        save_state(state)
-        notify(f"⏳ تم إنجاز {steps_done} خطوات في هذه الجلسة ({idx}/{len(tasks)}). الاستئناف تلقائي عبر Cron.")
+        notify(f"⚙️ [{provider}] خطوة #{state['current_index']} (`{tool}`): {thought[:140]}")
+
+    state["status"] = "paused"
+    state["pause_reason"] = f"Reached session cap ({MAX_STEPS_PER_RUN} steps)"
+    write_plan_md(state)
+    save_state(state)
+    notify(f"⏳ أنجز الفريق {MAX_STEPS_PER_RUN} خطوات تنفيذية (الإجمالي: {state['current_index']}). سيُستأنف تلقائياً عبر Cron أو `/team resume`.")
 
 
 if __name__ == "__main__":
