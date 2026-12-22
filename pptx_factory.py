@@ -4,7 +4,6 @@ import json
 import math
 import base64
 import random
-import textwrap
 import argparse
 import subprocess
 import urllib.request
@@ -18,7 +17,7 @@ import matplotlib.pyplot as plt
 from matplotlib import font_manager
 import arabic_reshaper
 from bidi.algorithm import get_display
-from PIL import Image, ImageDraw, ImageFont, features
+from PIL import Image, ImageDraw
 
 from pptx import Presentation
 from pptx.util import Inches, Pt
@@ -357,7 +356,6 @@ def agent_trend_scout(custom_topic: str, custom_lang: str, used_topics: list[str
         return {
             "chosen_topic": custom_topic,
             "language": lang,
-            "viral_hook": "مازلت تدير بوربوينت عادي؟ شوف الفرق!",
             "angle": "High-end academic slide showcase",
             "music_query": "aesthetic lofi hip hop instrumental beat",
         }
@@ -375,7 +373,6 @@ Return strictly valid JSON:
 {{
   "chosen_topic": "Specific compelling topic in {lang}",
   "language": "{lang}",
-  "viral_hook": "Punchy 4-to-6 word Arabic TikTok hook (natural Algerian/Arabic, NO robotic phrasing)",
   "angle": "Why this visual showcase stops viewers from scrolling",
   "music_query": "3-to-5 word English SoundCloud search query for a clean trendy instrumental beat (e.g. 'chill phonk instrumental beat' or 'aesthetic lofi study beat')"
 }}"""
@@ -415,9 +412,8 @@ Return strictly valid JSON:
   "title": "Sharp modern title in {lang} (max 7 words)",
   "subtitle": "Concrete value subtitle in {lang} (max 11 words)",
   "language": "{lang}",
-  "video_hook": "{trend_brief.get('viral_hook', 'بوربوينت احترافي يضمنلك العلامة الكاملة')}",
   "cover_image_prompt": "Minimalist modern visual representing {topic}",
-  "tiktok_caption": "Natural short Arabic/Darja TikTok caption (2 lines) mentioning 1000 دج for 10 slides (+200 دج per 5 extra slides) and CTA to DM 'عرض' or click Bio link, plus 4 hashtags",
+  "tiktok_caption": "Short, clean Arabic/Darja TikTok caption (1 to 2 lines max) showcasing the presentation style WITHOUT mentioning any prices. Invite viewers to DM for details or to order ('تواصلوا معنا في الخاص للتفاصيل أو الطلب 📩'), plus 4 relevant hashtags",
   "slides": [
     {{
       "layout": "bento_grid | cards_grid | image_split | kpi_cards | chart | timeline | two_column | big_quote | comparison_table",
@@ -628,7 +624,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         if layout == "bento_grid" and len(cards) >= 3:
             hero_x = Inches(7.1) if is_rtl else Inches(0.8)
             side_x = Inches(0.8) if is_rtl else Inches(6.55)
-            # البطاقة الرئيسية الكبيرة (Hero Bento)
             hc = add_rounded_card(slide, hero_x, Inches(1.65), Inches(5.45), Inches(5.05), card_rgb, acc_rgb)
             ht = slide.shapes.add_textbox(hero_x + Inches(0.4), Inches(2.15), Inches(4.65), Inches(4.1))
             htf = ht.text_frame
@@ -657,7 +652,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             set_rtl(hp3, is_rtl)
             s_anim.extend([hc.shape_id, ht.shape_id])
 
-            # البطاقتان الجانبيتان
             for j, item in enumerate(cards[1:3]):
                 cy = Inches(1.65 + j * 2.68)
                 sc = add_rounded_card(slide, side_x, cy, Inches(5.98), Inches(2.38), card_rgb)
@@ -974,57 +968,25 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     return out_pptx
 
 
-# ================= الوكيل 3: Video Producer + موسيقى تلقائية من SoundCloud =================
-def draw_centered_text(draw: ImageDraw.ImageDraw, text: str, y: int, font: ImageFont.FreeTypeFont, fill: tuple):
-    raqm_ok = features.check("raqm")
-    if has_arabic(text):
-        if raqm_ok:
-            bbox = draw.textbbox((0, 0), text, font=font, direction="rtl")
-            w = bbox[2] - bbox[0]
-            draw.text(((1080 - w) // 2, y), text, fill=fill, font=font, direction="rtl")
-        else:
-            shaped = get_display(arabic_reshaper.reshape(text))
-            bbox = draw.textbbox((0, 0), shaped, font=font)
-            w = bbox[2] - bbox[0]
-            draw.text(((1080 - w) // 2, y), shaped, fill=fill, font=font)
-    else:
-        bbox = draw.textbbox((0, 0), text, font=font)
-        w = bbox[2] - bbox[0]
-        draw.text(((1080 - w) // 2, y), text, fill=fill, font=font)
-
-
-def compose_tiktok_frame(slide_img_path: Path, hook_text: str, slide_idx: int, total_slides: int, theme: dict, out_path: Path):
+# ================= الوكيل 3: Video Producer (عرض نظيف بدون نصوص + موسيقى تلقائية) =================
+def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_slides: int, theme: dict, out_path: Path):
     canvas = Image.new("RGB", (1080, 1920), theme["bg"])
     draw = ImageDraw.Draw(canvas)
 
     sl_img = Image.open(slide_img_path).convert("RGB")
-    target_w = 1000
+    target_w = 1020
     target_h = int(sl_img.height * (target_w / sl_img.width))
     sl_img = sl_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
-    y_slide = 630
-    draw.rounded_rectangle([32, y_slide - 8, 1048, y_slide + target_h + 8], radius=22, fill=theme["accent"])
-    canvas.paste(sl_img, (40, y_slide))
 
-    bar_w = int(1000 * ((slide_idx + 1) / max(1, total_slides)))
-    draw.rounded_rectangle([40, y_slide - 36, 1040, y_slide - 24], radius=6, fill=theme["card"])
-    draw.rounded_rectangle([40, y_slide - 36, 40 + bar_w, y_slide - 24], radius=6, fill=theme["accent"])
+    # توسيط الشريحة عمودياً بدقة بدون أي نصوص أو إعلانات
+    y_slide = (1920 - target_h) // 2
+    draw.rounded_rectangle([24, y_slide - 6, 1056, y_slide + target_h + 6], radius=20, fill=theme["accent"])
+    canvas.paste(sl_img, (30, y_slide))
 
-    font_bold = find_font(bold=True)
-    font_reg = find_font(bold=False) or font_bold
-    f_hook = ImageFont.truetype(font_bold, 54) if font_bold else ImageFont.load_default()
-    f_cta = ImageFont.truetype(font_bold, 40) if font_bold else ImageFont.load_default()
-    f_sub = ImageFont.truetype(font_reg, 34) if font_reg else ImageFont.load_default()
-
-    hook_lines = textwrap.wrap(hook_text or "عرض بوربوينت عصري لبحثك الجامعي", width=26)[:2]
-    y_top = 310
-    for ln in hook_lines:
-        draw_centered_text(draw, ln, y_top, f_hook, theme["text"])
-        y_top += 78
-
-    y_box = y_slide + target_h + 85
-    draw.rounded_rectangle([70, y_box, 1010, y_box + 225], radius=28, fill=theme["card"], outline=theme["accent"], width=4)
-    draw_centered_text(draw, "1000 دج لـ 10 شرائح  |  +200 دج لكل 5 شرائح", y_box + 42, f_cta, theme["accent"])
-    draw_centered_text(draw, "أرسل كلمة عرض في الخاص أو اضغط رابط البايو", y_box + 128, f_sub, theme["text"])
+    # شريط تقدم نحيف جداً أعلى الشريحة فقط
+    bar_w = int(1020 * ((slide_idx + 1) / max(1, total_slides)))
+    draw.rounded_rectangle([30, y_slide - 28, 1050, y_slide - 20], radius=4, fill=theme["card"])
+    draw.rounded_rectangle([30, y_slide - 28, 30 + bar_w, y_slide - 20], radius=4, fill=theme["accent"])
 
     canvas.save(out_path, quality=94)
 
@@ -1070,7 +1032,7 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     frames = []
     for i, img in enumerate(imgs):
         tk_frame = work_dir / f"tk_{i:02d}.jpg"
-        compose_tiktok_frame(img, plan.get("video_hook", ""), i, len(imgs), plan["theme"], tk_frame)
+        compose_tiktok_frame(img, i, len(imgs), plan["theme"], tk_frame)
         frames.append(tk_frame)
 
     dur = 1.65
@@ -1285,11 +1247,11 @@ def main():
     post_status = auto_post_tiktok_zernio(mp4_path, plan.get("tiktok_caption", ""))
 
     caption = (
-        f"🎬 فيديو TikTok عصري بالموسيقى ({plan['language']} | {plan['theme']['name']})\n"
+        f"🎬 فيديو TikTok نظيف بالموسيقى ({plan['language']} | {plan['theme']['name']})\n"
         f"📌 العنوان: {plan['title']}\n"
         f"📡 حالة النشر على TikTok: {post_status}\n\n"
-        f"📝 نص النشر:\n{plan.get('tiktok_caption', '')}\n"
-        f"📲 الطلب: {WHATSAPP_LINK}\n"
+        f"📝 وصف النشر:\n{plan.get('tiktok_caption', '')}\n"
+        f"📲 رابط واتساب للرد على الزبائن: {WHATSAPP_LINK}\n"
         f"💳 BaridiMob RIP: {BARIDIMOB_RIP}"
     )
     tg_send_file("sendVideo", "video", mp4_path, caption)
