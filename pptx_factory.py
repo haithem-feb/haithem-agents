@@ -96,12 +96,11 @@ THEMES = [
 TRANSITIONS = ["push", "cover", "fade", "wipe"]
 XFADE_LIST = ["slideleft", "smoothleft", "wipeleft", "fade"]
 
-# حركات دخول متنوعة في PowerPoint (presetID + filter/subtype)
 ANIM_PRESETS = [
-    {"preset_id": "10", "filter": "fade", "subtype": "0", "dur": "450"},         # Fade
-    {"preset_id": "2",  "filter": "",     "subtype": "4", "dur": "500"},         # Fly-in from bottom
-    {"preset_id": "1",  "filter": "",     "subtype": "8", "dur": "480"},         # Appear / subtle zoom
-    {"preset_id": "23", "filter": "",     "subtype": "1", "dur": "520"},         # Wipe
+    {"preset_id": "10", "filter": "fade", "subtype": "0", "dur": "450"},
+    {"preset_id": "2",  "filter": "",     "subtype": "4", "dur": "500"},
+    {"preset_id": "1",  "filter": "",     "subtype": "8", "dur": "480"},
+    {"preset_id": "23", "filter": "",     "subtype": "1", "dur": "520"},
 ]
 
 
@@ -137,7 +136,7 @@ def find_font(bold: bool = True) -> str:
         ["Tajawal-Regular.ttf", "Cairo-Regular.ttf", "NotoSansArabic-Regular.ttf", "Amiri-Regular.ttf", "DejaVuSans.ttf"]
     )
     for pat in preferred:
-        for base in (Path("/usr/share/fonts"), Path.home() / ".local/share/fonts"):
+        for base in (Path("/usr/share/fonts"), Path.home() / ".local/share/fonts", Path("assets/fonts")):
             if base.exists():
                 found = list(base.rglob(pat))
                 if found:
@@ -365,7 +364,6 @@ def agent_trend_scout(custom_topic: str, custom_lang: str, used_topics: list[str
             "chosen_topic": custom_topic,
             "language": lang,
             "angle": "High-end academic slide showcase",
-            "music_query": "aesthetic lofi hip hop instrumental beat",
         }
 
     prompt = f"""You are a TikTok Growth & Competitor Analyst for a PowerPoint design studio in Algeria.
@@ -381,8 +379,7 @@ Return strictly valid JSON:
 {{
   "chosen_topic": "Specific compelling topic in {lang}",
   "language": "{lang}",
-  "angle": "Why this visual showcase stops viewers from scrolling",
-  "music_query": "3-to-5 word English SoundCloud search query for a clean trendy instrumental beat (e.g. 'chill phonk instrumental beat' or 'aesthetic lofi study beat')"
+  "angle": "Why this visual showcase stops viewers from scrolling"
 }}"""
     return ask_llm_json(prompt)
 
@@ -622,7 +619,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         slide = prs.slides.add_slide(blank)
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = bg_rgb
-        # Morph على الشريحة الأولى بعد الغلاف لإحساس سينمائي متصل
         add_slide_transition(slide, trans, use_morph=(idx == 2))
         s_anim = []
 
@@ -1004,7 +1000,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     return out_pptx
 
 
-# ================= الوكيل 3: Video Producer (عرض نظيف بدون نصوص + موسيقى تلقائية + zoompan) =================
+# ================= الوكيل 3: Video Producer (عرض نظيف بدون نصوص + صوت محلي مضمون) =================
 def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_slides: int, theme: dict, out_path: Path):
     canvas = Image.new("RGB", (1080, 1920), theme["bg"])
     draw = ImageDraw.Draw(canvas)
@@ -1026,34 +1022,11 @@ def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_slides: int
 
 
 def fetch_auto_music(query: str, work_dir: Path) -> Path | None:
-    local_tracks = list(MUSIC_DIR.glob("*.mp3")) if MUSIC_DIR.exists() else []
+    # يعتمد على assets/music فقط (بدون yt-dlp أو SoundCloud)
+    local_tracks = sorted(MUSIC_DIR.glob("*.mp3")) if MUSIC_DIR.exists() else []
     if local_tracks:
         return random.choice(local_tracks)
 
-    out_mp3 = work_dir / "auto_bgm.mp3"
-    search_term = (query or "").strip() or random.choice([
-        "chill phonk instrumental beat",
-        "aesthetic lofi hip hop beat",
-        "upbeat minimal tech background beat",
-    ])
-    try:
-        subprocess.run(
-            [
-                "yt-dlp",
-                f"scsearch1:{search_term}",
-                "-x", "--audio-format", "mp3",
-                "--max-filesize", "8M",
-                "-o", str(work_dir / "auto_bgm.%(ext)s"),
-            ],
-            check=True,
-            timeout=45,
-        )
-        if out_mp3.exists() and out_mp3.stat().st_size > 10000:
-            return out_mp3
-    except Exception as e:
-        print(f"[AUTO_MUSIC_WARN] {e}")
-
-    # حل احتياطي أخير: توليد إيقاع ناعم عبر ffmpeg حتى لا يخرج الفيديو صامتاً
     fallback_mp3 = work_dir / "fallback_bgm.mp3"
     try:
         subprocess.run(
@@ -1087,7 +1060,6 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
         tk_frame = work_dir / f"tk_{i:02d}.jpg"
         compose_tiktok_frame(img, i, len(imgs), plan["theme"], tk_frame)
         clip = work_dir / f"clip_{i:02d}.mp4"
-        # حركة zoompan خفيفة تحاكي الحيوية داخل كل شريحة
         zoom_expr = "min(zoom+0.0012,1.06)" if i % 2 == 0 else "if(eq(on,1),1.05,max(zoom-0.001,1.0))"
         subprocess.run(
             [
@@ -1118,8 +1090,7 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
         subprocess.run(cmd, check=True)
 
     final_mp4 = work_dir / f"{pptx_path.stem}_tiktok.mp4"
-    music_query = plan.get("trend_brief", {}).get("music_query", "aesthetic lofi hip hop beat")
-    track = fetch_auto_music(music_query, work_dir)
+    track = fetch_auto_music("", work_dir)
     if track and track.exists():
         subprocess.run(
             [
