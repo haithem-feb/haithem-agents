@@ -1,0 +1,22 @@
+title: Financial Portfolio & AI Patterns Avoidance
+author: Autonomous Execution Team
+baseurl: ""
+url: ""
+
+theme: jekyll-theme-cayman
+
+markdown: kramdown
+kramdown:
+  input: GFM
+
+exclude:
+  - ".git"
+  - ".github"
+  - "Gemfile"
+  - "Gemfile.lock"
+  - "node_modules"
+  - "vendor"
+
+sass:
+  sass_dir: assets/css
+
