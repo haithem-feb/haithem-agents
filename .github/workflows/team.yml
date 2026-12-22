@@ -71,13 +71,13 @@ jobs:
           OUTREACH_WEBHOOK_URL: ${{ secrets.OUTREACH_WEBHOOK_URL }}
         run: python3 team.py
 
-      - name: Commit and Push State, Memory & Project Files
+      - name: Commit and Push State, Skills, Memory & Project Files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add projects/ team_state.json PLAN.md MEMORY.md 2>/dev/null || true
+          git add projects/ skills/ team_state.json PLAN.md MEMORY.md 2>/dev/null || true
           if ! git diff --cached --quiet; then
-            git commit -m "Update autonomous team state, memory, and project files"
+            git commit -m "Update autonomous team state, skills, memory, and project files"
             git push
           else
             echo "No state or file changes to commit."
