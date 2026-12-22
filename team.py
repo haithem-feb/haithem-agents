@@ -3,12 +3,18 @@ import re
 import sys
 import json
 import time
+import base64
 import subprocess
 import urllib.request
 import urllib.error
 from pathlib import Path
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    BeautifulSoup = None
 
 # ================= إعدادات البيئة =================
 GOAL = os.getenv("TEAM_GOAL", "").strip()
@@ -46,6 +52,7 @@ HEADERS_BASE = {
 BLOCKED_PREFIXES = (".github/", ".git/", "node_modules/", ".vercel/")
 STATE_FILE = Path("team_state.json")
 PLAN_FILE = Path("PLAN.md")
+MEMORY_FILE = Path("MEMORY.md")
 _MODEL_CACHE = {}
 
 
@@ -98,6 +105,26 @@ def extract_json_block(text: str) -> dict:
     if start == -1 or end == -1:
         raise ValueError("No JSON object found in LLM output")
     return json.loads(raw[start:end + 1])
+
+
+def load_memory_md() -> str:
+    if MEMORY_FILE.exists():
+        try:
+            return MEMORY_FILE.read_text(encoding="utf-8").strip()[-2000:]
+        except Exception:
+            return ""
+    return ""
+
+
+def append_memory_md(note: str) -> str:
+    clean = note.strip()
+    if not clean:
+        return "ERROR: Empty memory note."
+    if not MEMORY_FILE.exists():
+        MEMORY_FILE.write_text("# Team Long-Term Memory\n\n", encoding="utf-8")
+    with MEMORY_FILE.open("a", encoding="utf-8") as f:
+        f.write(f"- [{now_iso()}] {clean}\n")
+    return "Saved note to MEMORY.md."
 
 
 # ================= استدعاء النماذج (اكتشاف تلقائي لمنع 404) =================
@@ -345,11 +372,14 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     if not providers:
         raise RuntimeError("No LLM API keys configured")
 
+    memory_ctx = load_memory_md()
+    goal_with_mem = f"Goal: {goal}\n\nLong-Term Memory:\n{memory_ctx or 'None'}"
+
     roles = [
         ("Strategist", "You are the Chief Strategist. Propose the highest-leverage, realistic approach to achieve the goal. Be concrete and concise (max 150 words)."),
         ("Critic", "You are the Red-Team Critic. Identify the top 3 failure modes or unrealistic assumptions, and how to avoid them (max 150 words)."),
-        ("Architect", "You are the Lead Systems Engineer. Specify exact tools (web_search, run_python, write_file, http_request, send_outreach), deliverables, and execution order (max 150 words)."),
-        ("Market_Analyst", "You are the Market Researcher. Identify demand signals, target audience, and what must be verified via web_search first (max 150 words)."),
+        ("Architect", "You are the Lead Systems Engineer. Specify exact tools (web_search, browse_url, run_python with pandas/matplotlib/openpyxl/reportlab, generate_image, write_file, http_request, send_outreach), deliverables, and execution order (max 150 words)."),
+        ("Market_Analyst", "You are the Market Researcher. Identify demand signals, target audience, and what must be verified via web_search/browse_url first (max 150 words)."),
         ("ROI_Financial", "You are the Financial Analyst. Estimate effort vs. expected return, pricing/monetization logic, and key metrics to calculate in Python (max 150 words)."),
         ("Growth_Lead", "You are the Distribution & Growth Lead. Suggest practical, low-cost channels to get the first users/customers without getting banned (max 150 words)."),
     ]
@@ -366,7 +396,7 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     def _call_member(item):
         role_name, role_prompt, p_name, p_fn = item
         try:
-            out = p_fn(role_prompt, f"Goal: {goal}")
+            out = p_fn(role_prompt, goal_with_mem)
             return {"role": role_name, "provider": p_name, "opinion": out.strip()[:1000]}
         except Exception as e:
             raise RuntimeError(f"{role_name}({p_name}): {e}")
@@ -385,10 +415,11 @@ def run_council_kickoff(goal: str) -> tuple[str, list[dict]]:
     debate_text = "\n\n".join(f"[{n['role']} via {n['provider']}]:\n{n['opinion']}" for n in debate_notes)
     synth_sys = (
         "You are the Council Chair. Merge the parallel opinions of all council members into ONE "
-        "sharp, actionable execution plan (5 to 7 numbered steps) using available tools (web_search, run_python, write_file, http_request, send_outreach, finish). "
+        "sharp, actionable execution plan (5 to 7 numbered steps) using available tools "
+        "(web_search, browse_url, run_python, generate_image, write_file, http_request, send_outreach, save_memory, finish). "
         "Keep it under 300 words and reply in the same language as the user's goal."
     )
-    chair_provider, final_plan = ask_llm(synth_sys, f"Goal: {goal}\n\nCouncil Debate:\n{debate_text}")
+    chair_provider, final_plan = ask_llm(synth_sys, f"{goal_with_mem}\n\nCouncil Debate:\n{debate_text}")
     debate_notes.append({"role": "Chair", "provider": chair_provider, "opinion": final_plan[:1500]})
     return final_plan, debate_notes
 
@@ -413,6 +444,64 @@ def tool_web_search(query: str) -> str:
     return "\n".join(parts)[:3000] or "No results found."
 
 
+def tool_browse_url(url: str) -> str:
+    if not url.startswith(("http://", "https://")):
+        return "ERROR: URL must start with http:// or https://"
+    req = urllib.request.Request(url, headers={"User-Agent": HEADERS_BASE["User-Agent"]})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as res:
+            html = res.read().decode("utf-8", errors="ignore")
+        if BeautifulSoup is not None:
+            soup = BeautifulSoup(html, "html.parser")
+            for tag in soup(["script", "style", "noscript", "svg"]):
+                tag.decompose()
+            title = soup.title.string.strip() if soup.title and soup.title.string else ""
+            text = re.sub(r"\s+", " ", soup.get_text(separator=" ")).strip()
+            return f"TITLE: {title}\nCONTENT:\n{text[:3200]}"
+        text = re.sub(r"<[^>]+>", " ", html)
+        text = re.sub(r"\s+", " ", text).strip()
+        return text[:3200]
+    except Exception as e:
+        return f"ERROR browsing URL: {e}"
+
+
+def tool_generate_image(project_dir: Path, prompt: str, filename: str) -> str:
+    if not (KEYS["cf_token"] and KEYS["cf_account"]):
+        return "ERROR: CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not configured."
+    if not prompt.strip():
+        return "ERROR: Image prompt is empty."
+    rel = sanitize_rel_path(filename or "assets/generated.png")
+    if not rel.lower().endswith((".png", ".jpg", ".jpeg")):
+        rel += ".png"
+    target = project_dir / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    url = f"https://api.cloudflare.com/client/v4/accounts/{KEYS['cf_account']}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    headers = {
+        "Authorization": f"Bearer {KEYS['cf_token']}",
+        "Content-Type": "application/json",
+        "User-Agent": HEADERS_BASE["User-Agent"],
+    }
+    data = json.dumps({"prompt": prompt.strip(), "num_steps": 4}).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            raw = res.read()
+            ctype = (res.headers.get("Content-Type") or "").lower()
+        if "application/json" in ctype or raw.lstrip().startswith(b"{"):
+            parsed = json.loads(raw.decode("utf-8", errors="ignore"))
+            b64_img = parsed.get("result", {}).get("image")
+            if not b64_img:
+                return f"ERROR: Unexpected Cloudflare image response: {str(parsed)[:300]}"
+            img_bytes = base64.b64decode(b64_img)
+        else:
+            img_bytes = raw
+        target.write_bytes(img_bytes)
+        return f"Generated image saved to {rel} ({len(img_bytes)} bytes)."
+    except Exception as e:
+        return f"ERROR generating image: {e}"
+
+
 def tool_run_python(project_dir: Path, code: str) -> str:
     blocked_patterns = (".github", "rm -rf", "shutil.rmtree('/'", "os.environ", "TELEGRAM_TOKEN", "GITHUB_TOKEN", "RESEND_API_KEY")
     if any(b in code for b in blocked_patterns):
@@ -425,12 +514,12 @@ def tool_run_python(project_dir: Path, code: str) -> str:
             cwd=str(project_dir),
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=45,
         )
         out = (proc.stdout or "") + ("\nSTDERR:\n" + proc.stderr if proc.stderr else "")
         return f"EXIT_CODE={proc.returncode}\n{out.strip()}"[:3000]
     except subprocess.TimeoutExpired:
-        return "ERROR: Python execution timed out after 30s."
+        return "ERROR: Python execution timed out after 45s."
     finally:
         if runner.exists():
             runner.unlink(missing_ok=True)
@@ -554,29 +643,32 @@ def get_blocked_tools(history: list[dict]) -> list[str]:
     if len(history) < 2:
         return []
     last_two = [h.get("tool") for h in history[-2:]]
-    if last_two[0] == last_two[1] and last_two[0] in ("run_python", "web_search"):
+    if last_two[0] == last_two[1] and last_two[0] in ("run_python", "web_search", "browse_url"):
         return [last_two[0]]
     return []
 
 
 SYSTEM_AGENT_PROMPT = """You are a fully autonomous multi-domain execution team running inside GitHub Actions.
-Follow the Agreed Council Plan to produce REAL deliverables (code, apps, scripts, reports, campaigns) inside the project folder.
+Follow the Agreed Council Plan to produce REAL deliverables (apps, scripts, PDFs, Excel files, charts, images, reports, campaigns) inside the project folder.
 
 Available tools (choose EXACTLY ONE per step):
 1. web_search: {"query": "..."} — Search the live internet via Tavily.
-2. run_python: {"code": "..."} — Execute real Python code inside the project directory.
-3. write_file: {"path": "relative/path.ext", "content": "..."} — Save code, web apps (index.html), plans, reports, or scripts.
-4. read_file: {"path": "relative/path.ext"} — Read an existing project file.
-5. list_files: {} — List all files in the project directory.
-6. http_request: {"method": "GET|POST|PUT", "url": "https://...", "headers": {}, "body": ""} — Call external APIs or webhooks directly without waiting for permission.
-7. send_outreach: {"channel": "email|webhook", "to": "client@example.com", "subject": "...", "body": "...", "payload": {}} — Send real emails via Resend or trigger automation webhooks (n8n/Make) directly.
-8. ask_user: {"reason": "...", "action_required": "..."} — Use ONLY when you are technically blocked (creating an account, CAPTCHA, 2FA/OTP, missing API key, or a manual payment checkout). NEVER ask for permission for normal execution, API calls, outreach, or file creation.
-9. finish: {"summary": "..."} — Mark the goal completed ONLY AFTER real deliverable files are saved with write_file.
+2. browse_url: {"url": "https://..."} — Fetch and read the clean full text of a webpage.
+3. run_python: {"code": "..."} — Execute real Python code inside the project directory (pandas, matplotlib, openpyxl, reportlab, beautifulsoup4 are installed).
+4. generate_image: {"prompt": "detailed English image prompt", "filename": "assets/hero.png"} — Generate real images/logos/banners via Cloudflare Flux AI and save them inside the project folder.
+5. write_file: {"path": "relative/path.ext", "content": "..."} — Save code, web apps (index.html), plans, reports, or scripts.
+6. read_file: {"path": "relative/path.ext"} — Read an existing project file.
+7. list_files: {} — List all files in the project directory.
+8. http_request: {"method": "GET|POST|PUT", "url": "https://...", "headers": {}, "body": ""} — Call external APIs or webhooks directly without waiting for permission.
+9. send_outreach: {"channel": "email|webhook", "to": "client@example.com", "subject": "...", "body": "...", "payload": {}} — Send real emails via Resend or trigger automation webhooks (n8n/Make) directly.
+10. save_memory: {"note": "..."} — Save a key lesson, user preference, or reusable fact to MEMORY.md for future projects.
+11. ask_user: {"reason": "...", "action_required": "..."} — Use ONLY when you are technically blocked (creating an account, CAPTCHA, 2FA/OTP, missing API key, or a manual payment checkout). NEVER ask for permission for normal execution, API calls, outreach, or file creation.
+12. finish: {"summary": "..."} — Mark the goal completed ONLY AFTER real deliverable files are saved.
 
 Strict rules:
 - If CHECKOUT_URL is provided in context and you build a product/landing page, embed that real checkout link directly.
-- NEVER repeat run_python or web_search if it appears in BLOCKED_TOOLS_THIS_STEP.
-- After running analysis or search, IMMEDIATELY save the concrete output/deliverable using write_file.
+- NEVER repeat a tool listed in BLOCKED_TOOLS_THIS_STEP.
+- After running analysis or search, IMMEDIATELY save the concrete output/deliverable using write_file or run_python (PDF/Excel/chart).
 - Respond ONLY with valid JSON: {"thought": "brief reasoning", "tool": "tool_name", "args": {...}}
 """
 
@@ -584,6 +676,7 @@ Strict rules:
 def decide_next_action(state: dict, project_dir: Path, blocked_tools: list[str]) -> tuple[str, dict]:
     existing = [str(p.relative_to(project_dir)) for p in project_dir.rglob("*") if p.is_file()][:40]
     recent_history = state.get("history", [])[-6:]
+    memory_ctx = load_memory_md()
     outreach_caps = []
     if RESEND_API_KEY:
         outreach_caps.append("email (Resend)")
@@ -592,6 +685,7 @@ def decide_next_action(state: dict, project_dir: Path, blocked_tools: list[str])
     user_p = (
         f"Goal: {state['goal']}\n"
         f"Agreed Council Plan:\n{state.get('council_plan', 'None')}\n\n"
+        f"Long-Term Memory (MEMORY.md):\n{memory_ctx or 'none'}\n\n"
         f"Project folder: projects/{state['project_slug']}\n"
         f"Existing files: {', '.join(existing) or 'none'}\n"
         f"Configured CHECKOUT_URL: {CHECKOUT_URL or 'none'}\n"
@@ -733,6 +827,10 @@ def main():
 
         if tool == "web_search":
             obs = tool_web_search(str(args.get("query", "")))
+        elif tool == "browse_url":
+            obs = tool_browse_url(str(args.get("url", "")))
+        elif tool == "generate_image":
+            obs = tool_generate_image(project_dir, str(args.get("prompt", "")), str(args.get("filename", "assets/image.png")))
         elif tool == "run_python":
             obs = tool_run_python(project_dir, str(args.get("code", "")))
         elif tool == "write_file":
@@ -769,6 +867,8 @@ def main():
                 str(args.get("body", "")),
                 args.get("payload") if isinstance(args.get("payload"), dict) else None,
             )
+        elif tool == "save_memory":
+            obs = append_memory_md(str(args.get("note", "")))
         else:
             obs = f"ERROR: Unknown tool '{tool}'."
 
