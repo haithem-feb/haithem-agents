@@ -44,6 +44,12 @@ CF_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 CF_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 WHATSAPP_LINK = os.getenv("WHATSAPP_LINK", "").strip() or "الرابط في البايو"
 
+GOOGLE_SCRIPT_URL = os.getenv("GOOGLE_SCRIPT_URL", "").strip()
+GOOGLE_SECRET = os.getenv("GOOGLE_SECRET", "").strip()
+DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "").strip()
+WORKER_DELIVER_URL = os.getenv("WORKER_DELIVER_URL", "").strip()
+AGENT_SECRET = (os.getenv("TIKTOK_WEBHOOK_SECRET") or os.getenv("PHONE_SECRET") or "").strip()
+
 ZERNIO_BASE_URL = "https://zernio.com/api/v1"
 ZERNIO_API_KEY = os.getenv("ZERNIO_API_KEY", "").strip()
 ZERNIO_ACCOUNT_ID = os.getenv("ZERNIO_ACCOUNT_ID", "").strip()
@@ -555,11 +561,11 @@ def prefetch_all_media_parallel(plan: dict, work_dir: Path):
             log_step("[PREFETCH_TIMEOUT] Continuing with downloaded media assets.")
 
 
-# ================= محرك مجلس النماذج =================
+# ================= محرك مجلس النماذج (مع مهلة صارمة وتجاوز سريع لـ OpenRouter) =================
 def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_patterns: tuple) -> str:
     try:
         req = urllib.request.Request(models_url, headers={"Authorization": f"Bearer {api_key}", "User-Agent": UA_HEADERS["User-Agent"]})
-        with urllib.request.urlopen(req, timeout=10) as res:
+        with urllib.request.urlopen(req, timeout=8) as res:
             data = json.loads(res.read().decode("utf-8", errors="ignore"))
         models = [m["id"] for m in data.get("data", []) if m.get("id") and not re.search(r"whisper|tts|guard|embed|moderation|audio|vision|rerank|reward|parse|cosmos", m["id"], re.I)]
         for pattern in preferred_patterns:
@@ -573,71 +579,106 @@ def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_pa
     return fallback
 
 
-def call_openai_json(url: str, api_key: str, model: str, prompt: str, extra_headers=None, timeout: int = 35) -> dict:
+def call_openai_json(
+    url: str,
+    api_key: str,
+    model: str,
+    prompt: str,
+    extra_headers=None,
+    timeout: int = 22,
+    use_json_format: bool = True,
+) -> dict:
     headers = dict(UA_HEADERS)
     headers["Authorization"] = f"Bearer {api_key}"
     if extra_headers:
         headers.update(extra_headers)
-    payload = {"model": model, "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}], "temperature": 0.65}
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}],
+        "temperature": 0.55,
+    }
+    if use_json_format:
+        payload["response_format"] = {"type": "json_object"}
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as res:
-        content = json.loads(res.read().decode("utf-8", errors="ignore"))["choices"][0]["message"]["content"]
-    return parse_json_safe(content)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            content = json.loads(res.read().decode("utf-8", errors="ignore"))["choices"][0]["message"]["content"]
+        return parse_json_safe(content)
+    except urllib.error.HTTPError as e:
+        if use_json_format and e.code in (400, 422):
+            return call_openai_json(url, api_key, model, prompt, extra_headers=extra_headers, timeout=timeout, use_json_format=False)
+        raise
 
 
-def call_gemini_json(prompt: str) -> dict:
+def call_gemini_json(prompt: str, timeout: int = 28) -> dict:
     model_name = "models/gemini-2.5-flash"
     try:
         list_req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", headers={"User-Agent": UA_HEADERS["User-Agent"]})
-        with urllib.request.urlopen(list_req, timeout=10) as r:
+        with urllib.request.urlopen(list_req, timeout=8) as r:
             models = json.loads(r.read().decode()).get("models", [])
         model_name = next((m["name"] for m in models if "generateContent" in (m.get("supportedGenerationMethods") or []) and re.search(r"flash", m.get("name", ""), re.I) and not re.search(r"tts|image|audio|embedding|live", m.get("name", ""), re.I)), model_name)
     except Exception:
         pass
     url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={GEMINI_API_KEY}"
-    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}}
+    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"}}
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=UA_HEADERS)
-    with urllib.request.urlopen(req, timeout=40) as res:
+    with urllib.request.urlopen(req, timeout=timeout) as res:
         data = json.loads(res.read().decode("utf-8", errors="ignore"))
     return parse_json_safe(data["candidates"][0]["content"]["parts"][0]["text"])
 
 
 def _invoke_provider(provider: str, prompt: str) -> dict:
     if provider == "gemini" and GEMINI_API_KEY:
-        return call_gemini_json(prompt)
+        return call_gemini_json(prompt, timeout=28)
     if provider == "sambanova" and SAMBANOVA_API_KEY:
         m = pick_openai_model("https://api.sambanova.ai/v1/models", SAMBANOVA_API_KEY, "Meta-Llama-3.3-70B-Instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
-        return call_openai_json("https://api.sambanova.ai/v1/chat/completions", SAMBANOVA_API_KEY, m, prompt)
+        return call_openai_json("https://api.sambanova.ai/v1/chat/completions", SAMBANOVA_API_KEY, m, prompt, timeout=24)
     if provider == "groq" and GROQ_API_KEY:
         m = pick_openai_model("https://api.groq.com/openai/v1/models", GROQ_API_KEY, "llama-3.3-70b-versatile", (r"llama-4", r"qwen", r"llama-3\.3", r"deepseek"))
-        return call_openai_json("https://api.groq.com/openai/v1/chat/completions", GROQ_API_KEY, m, prompt)
+        return call_openai_json("https://api.groq.com/openai/v1/chat/completions", GROQ_API_KEY, m, prompt, timeout=20)
     if provider == "nvidia" and NVIDIA_API_KEY:
         m = pick_openai_model("https://integrate.api.nvidia.com/v1/models", NVIDIA_API_KEY, "meta/llama-3.3-70b-instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
-        return call_openai_json("https://integrate.api.nvidia.com/v1/chat/completions", NVIDIA_API_KEY, m, prompt)
+        return call_openai_json("https://integrate.api.nvidia.com/v1/chat/completions", NVIDIA_API_KEY, m, prompt, timeout=24)
     if provider == "openrouter" and OPENROUTER_API_KEY:
-        return call_openai_json("https://openrouter.ai/api/v1/chat/completions", OPENROUTER_API_KEY, "openrouter/free", prompt, {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem PPTX Factory"})
+        return call_openai_json(
+            "https://openrouter.ai/api/v1/chat/completions",
+            OPENROUTER_API_KEY,
+            "openrouter/free",
+            prompt,
+            {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem PPTX Factory"},
+            timeout=18,
+            use_json_format=False,
+        )
     if provider == "cloudflare" and CF_API_TOKEN and CF_ACCOUNT_ID:
-        return call_openai_json(f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions", CF_API_TOKEN, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", prompt)
+        return call_openai_json(
+            f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions",
+            CF_API_TOKEN,
+            "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            prompt,
+            timeout=20,
+            use_json_format=False,
+        )
     raise RuntimeError(f"{provider} not configured")
 
 
-def ask_llm_json(prompt: str, order: tuple = ("openrouter", "cloudflare", "groq", "nvidia", "gemini")) -> dict:
+def ask_llm_json(prompt: str, order: tuple = ("groq", "cloudflare", "nvidia", "gemini", "openrouter")) -> dict:
     errors = []
     for provider in order:
         try:
             return _invoke_provider(provider, prompt)
         except Exception as e:
             err_str = str(e)
-            if "503" in err_str:
-                log_step(f"[LLM_RETRY_503] {provider} returned 503; retrying once in 2s...")
-                time.sleep(2)
+            if "503" in err_str or "429" in err_str:
+                log_step(f"[LLM_RETRY_503] {provider} transient error; retrying once in 1.5s...")
+                time.sleep(1.5)
                 try:
                     return _invoke_provider(provider, prompt)
                 except Exception as e2:
                     e = e2
                     err_str = str(e2)
-            if isinstance(e, json.JSONDecodeError) or "JSON" in err_str or "delimiter" in err_str:
-                log_step(f"[LLM_RETRY_JSON] {provider} JSON parse failed; retrying with compact output...")
+            # لا نعيد المحاولة على openrouter عند فشل JSON حتى لا يستهلك وقت الفصل
+            if provider != "openrouter" and (isinstance(e, json.JSONDecodeError) or "JSON" in err_str or "delimiter" in err_str):
+                log_step(f"[LLM_RETRY_JSON] {provider} JSON parse failed; retrying once with compact output...")
                 compact_prompt = prompt + "\nIMPORTANT: Keep all strings concise (max 8 words) and strictly escape quotes so JSON is 100% valid."
                 try:
                     return _invoke_provider(provider, compact_prompt)
@@ -645,7 +686,7 @@ def ask_llm_json(prompt: str, order: tuple = ("openrouter", "cloudflare", "groq"
                     e = e2
             errors.append(f"{provider}: {e}")
             log_step(f"[LLM_FALLBACK] {provider} failed: {e}")
-            time.sleep(0.5)
+            time.sleep(0.3)
     raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
 
 
@@ -804,7 +845,7 @@ Return strictly valid JSON:
   ]
 }}
 Generate exactly {num_chapters} distinct chapters."""
-    blueprint = ask_llm_json(prompt, order=("openrouter", "cloudflare", "groq", "nvidia", "gemini"))
+    blueprint = ask_llm_json(prompt)
 
     chosen_name = str(blueprint.get("chosen_style", "")).strip()
     style = next((s for s in DESIGN_STYLES if s["name"].lower() == chosen_name.lower() and s["name"] != last_style_name), None)
@@ -893,7 +934,7 @@ Return strictly valid JSON:
     }}
   ]
 }}"""
-        ch_data = ask_llm_json(prompt, order=("openrouter", "cloudflare", "groq", "nvidia", "gemini"))
+        ch_data = ask_llm_json(prompt)
         ch_slides = ch_data.get("slides") or []
 
         for s in ch_slides[:ch_count]:
@@ -1035,7 +1076,6 @@ def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset
     is_rtl = plan.get("language", "").lower().startswith("ar")
     content_slides = plan.get("slides") or []
 
-    # Slide 0: Cover
     if len(slides) >= 1:
         s0 = slides[0]
         set_speaker_notes(s0, plan.get("cover_speaker_notes") or f"{plan.get('title', '')}. {plan.get('subtitle', '')}")
@@ -1048,7 +1088,6 @@ def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset
         if hero_asset and hero_asset.exists():
             _replace_pic_keep_order(s0, "HERO_IMG", hero_asset, fallback_idx=0)
 
-    # Slide 1: Cards (3 points)
     if len(slides) >= 2 and content_slides:
         s1 = slides[1]
         c_slide = content_slides[0]
@@ -1069,7 +1108,6 @@ def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset
             if shp and v:
                 _set_text_keep_style(shp, v)
 
-    # Slide 2: Chart + Insights
     if len(slides) >= 3:
         s2 = slides[2]
         ch_slide = next((s for s in content_slides if s.get("layout") == "chart" and s.get("chart")), None)
@@ -1086,7 +1124,6 @@ def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset
             if b_shp and bullets:
                 _set_text_keep_style(b_shp, "\n".join(f"▸ {b}" for b in bullets))
 
-    # Slide 3: Closing / References
     if len(slides) >= 4:
         s3 = slides[3]
         refs = plan.get("references") or ["Verified 2026 academic and market research reports."]
@@ -1112,7 +1149,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path, preferred_te
         make_cutout_png(hero_raw, hero_cutout, timeout_sec=45)
     hero_asset = hero_cutout if hero_cutout.exists() else None
 
-    # محاولة استخدام مكتبة القوالب العشرة في assets/templates أولاً
     tpl_candidates = list_template_files(TEMPLATES_DIR)
     tpl_path = None
     if preferred_template:
@@ -1640,7 +1676,7 @@ Return ONLY valid JSON:
   "fixed_tiktok_caption": "Improved caption if needed, else empty string"
 }}"""
         try:
-            verdict = ask_llm_json(critic_prompt, order=("groq", "openrouter", "nvidia", "gemini"))
+            verdict = ask_llm_json(critic_prompt, order=("groq", "cloudflare", "nvidia", "gemini"))
         except Exception as e:
             log_step(f"[QA_CRITIC_SKIP] {e}")
             break
@@ -1670,7 +1706,7 @@ Slides to fix:
 Return ONLY valid JSON:
 {{"fixed": [{{"index": 0, "slide": {{...}}}}]}}"""
         try:
-            fixed_res = ask_llm_json(fixer_prompt, order=("openrouter", "groq", "nvidia", "gemini"))
+            fixed_res = ask_llm_json(fixer_prompt)
             changed = False
             for item in fixed_res.get("fixed") or []:
                 idx = item.get("index")
@@ -1917,6 +1953,46 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
         return f"خطأ Zernio: {e}"
 
 
+def deliver_to_drive_and_worker(pptx_path: Path, order_id: str) -> str:
+    if not (GOOGLE_SCRIPT_URL and GOOGLE_SECRET):
+        return ""
+    try:
+        raw_b64 = base64.b64encode(pptx_path.read_bytes()).decode("ascii")
+        payload = {
+            "secret": GOOGLE_SECRET,
+            "action": "upload_file",
+            "filename": pptx_path.name,
+            "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "base64": raw_b64,
+        }
+        if DRIVE_FOLDER_ID:
+            payload["folder_id"] = DRIVE_FOLDER_ID
+        req = urllib.request.Request(
+            GOOGLE_SCRIPT_URL,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=UA_HEADERS,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=60) as res:
+            data = json.loads(res.read().decode("utf-8", errors="ignore"))
+        drive_url = str(data.get("url") or data.get("drive_url") or "").strip()
+        if not drive_url:
+            return ""
+        if order_id and WORKER_DELIVER_URL and AGENT_SECRET:
+            d_req = urllib.request.Request(
+                WORKER_DELIVER_URL,
+                data=json.dumps({"order_id": order_id, "drive_url": drive_url}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-Agent-Secret": AGENT_SECRET},
+                method="POST",
+            )
+            with urllib.request.urlopen(d_req, timeout=30) as d_res:
+                log_step(f"[DRIVE_DELIVER] Worker updated: {d_res.read().decode('utf-8', errors='ignore')[:200]}")
+        return drive_url
+    except Exception as e:
+        log_step(f"[DRIVE_DELIVER_WARN] {e}")
+        return ""
+
+
 def tg_send_text(text: str):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         log_step(text)
@@ -1983,6 +2059,7 @@ def main():
     parser.add_argument("--client", default="")
     parser.add_argument("--paid", default="false")
     parser.add_argument("--template", default="")
+    parser.add_argument("--order-id", default="")
     args = parser.parse_args()
 
     if args.mode == "report":
@@ -2030,14 +2107,17 @@ def main():
     post_status = auto_post_tiktok_zernio(mp4_path, plan.get("tiktok_caption", ""))
     log_step(f"[6/6] TikTok status: {post_status}")
 
+    drive_url = deliver_to_drive_and_worker(pptx_path, args.order_id.strip())
+
     actual_slides = len(plan["slides"]) + 2
     tpl_used = plan.get("used_template", "programmatic_v6_5")
     caption = (
         f"🎬 فيديو TikTok سينمائي V6.5 ({plan['language']} | {plan['theme']['name']} | {tpl_used})\n"
         f"📌 العنوان: {plan['title']}\n"
         f"📑 عدد الشرائح: {actual_slides} | 🛡️ الناقد: {qa_status}\n"
-        f"📡 حالة النشر على TikTok: {post_status}\n\n"
-        f"📝 وصف النشر:\n{plan.get('tiktok_caption', '')}\n"
+        f"📡 حالة النشر على TikTok: {post_status}\n"
+        + (f"☁️ Google Drive: {drive_url}\n" if drive_url else "")
+        + f"\n📝 وصف النشر:\n{plan.get('tiktok_caption', '')}\n"
         f"📲 رابط واتساب للرد على الزبائن: {WHATSAPP_LINK}\n"
         f"💳 BaridiMob RIP: {BARIDIMOB_RIP}"
     )
@@ -2055,6 +2135,8 @@ def main():
         "slides_count": actual_slides,
         "qa_status": qa_status,
         "tiktok_status": post_status,
+        "drive_url": drive_url,
+        "order_id": args.order_id.strip(),
         "pptx": str(pptx_path),
         "video": str(mp4_path),
     })
