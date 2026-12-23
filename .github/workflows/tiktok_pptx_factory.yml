@@ -30,6 +30,10 @@ on:
         description: "Is paid? true/false (for add_order)"
         required: false
         default: "false"
+      template:
+        description: "Optional template filename inside assets/templates (empty = auto)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -59,6 +63,10 @@ jobs:
       - name: Install Python Libraries
         run: |
           pip install --quiet python-pptx pillow matplotlib arabic-reshaper python-bidi rembg onnxruntime
+
+      - name: Verify Template Library
+        run: |
+          ls -la assets/templates || true
 
       - name: Run PPTX & TikTok Factory
         env:
@@ -93,7 +101,8 @@ jobs:
             --lang "${{ github.event.inputs.lang }}" \
             --pages "${{ github.event.inputs.pages || '10' }}" \
             --client "${{ github.event.inputs.client }}" \
-            --paid "${{ github.event.inputs.paid || 'false' }}"
+            --paid "${{ github.event.inputs.paid || 'false' }}" \
+            --template "${{ github.event.inputs.template }}"
 
       - name: Commit Studio Log
         run: |
