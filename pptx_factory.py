@@ -1986,7 +1986,6 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
     runtime_dir = Path("/tmp/xdg_runtime")
     runtime_dir.mkdir(parents=True, exist_ok=True)
 
-    # تجهيز بروفايل LibreOffice مع تعطيل نافذة الترحيب وTip of the Day
     lo_profile = Path("/tmp/lo_profile")
     lo_user = lo_profile / "user"
     lo_user.mkdir(parents=True, exist_ok=True)
@@ -2023,7 +2022,6 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
         )
         time.sleep(6.0)
 
-        # إغلاق نافذة الترحيب تلقائياً إن ظهرت رغم الإعدادات
         subprocess.run(
             ["xdotool", "search", "--name", "Welcome", "windowclose"],
             env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -2229,6 +2227,7 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
 
 def deliver_to_drive_and_worker(pptx_path: Path, order_id: str) -> str:
     if not (GOOGLE_SCRIPT_URL and GOOGLE_SECRET):
+        log_step(f"[DRIVE_DELIVER_SKIP] url={bool(GOOGLE_SCRIPT_URL)} secret={bool(GOOGLE_SECRET)}")
         return ""
     try:
         raw_b64 = base64.b64encode(pptx_path.read_bytes()).decode("ascii")
@@ -2248,9 +2247,12 @@ def deliver_to_drive_and_worker(pptx_path: Path, order_id: str) -> str:
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=60) as res:
-            data = json.loads(res.read().decode("utf-8", errors="ignore"))
-        drive_url = str(data.get("url") or data.get("drive_url") or "").strip()
+            raw_body = res.read().decode("utf-8", errors="ignore")
+        log_step(f"[DRIVE_DELIVER_RAW] {raw_body[:300]}")
+        data = json.loads(raw_body)
+        drive_url = str(data.get("url") or data.get("drive_url") or data.get("fileUrl") or "").strip()
         if not drive_url:
+            log_step(f"[DRIVE_DELIVER_WARN] Missing URL in response: {data}")
             return ""
         if order_id and WORKER_DELIVER_URL and AGENT_SECRET:
             d_req = urllib.request.Request(
@@ -2261,6 +2263,8 @@ def deliver_to_drive_and_worker(pptx_path: Path, order_id: str) -> str:
             )
             with urllib.request.urlopen(d_req, timeout=30) as d_res:
                 log_step(f"[DRIVE_DELIVER] Worker updated: {d_res.read().decode('utf-8', errors='ignore')[:200]}")
+        else:
+            log_step(f"[DRIVE_DELIVER_SKIP_WORKER] order_id={bool(order_id)} worker_url={bool(WORKER_DELIVER_URL)} secret={bool(AGENT_SECRET)}")
         return drive_url
     except Exception as e:
         log_step(f"[DRIVE_DELIVER_WARN] {e}")
