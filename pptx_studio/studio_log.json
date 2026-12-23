@@ -182,6 +182,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20261223_1708/presentation_20261223_1708.pptx",
       "video": "pptx_studio/run_20261223_1708/presentation_20261223_1708_tiktok.mp4"
+    },
+    {
+      "date": "2026-12-23",
+      "created_at": "2026-12-23T17:18:40Z",
+      "title": "Algerian Inflation: Structural Pressures",
+      "language": "en",
+      "theme": "Corporate Consulting Pro",
+      "template": "dark_cards.pptx",
+      "music": "track3.mp3",
+      "slides_count": 10,
+      "qa_status": "جولة 1 — التقييم: 9/10 (مقبول ✅)",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20261223_1716/presentation_20261223_1716.pptx",
+      "video": "pptx_studio/run_20261223_1716/presentation_20261223_1716_tiktok.mp4"
     }
   ],
   "orders": []
