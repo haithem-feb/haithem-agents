@@ -2,8 +2,8 @@ name: TikTok PPTX Autonomous Factory
 
 on:
   schedule:
-    - cron: "0 9,15 * * *"   # إنتاج تلقائي مرتين يومياً (10:00 و 16:00 بتوقيت الجزائر)
-    - cron: "0 21 * * *"     # التقرير اليومي (22:00 بتوقيت الجزائر)
+    - cron: "17 9,15 * * *"   # 10:17 صباحاً و 16:17 مساءً بتوقيت الجزائر (بعيداً عن ضغط رأس الساعة)
+    - cron: "17 21 * * *"     # 22:17 مساءً التقرير اليومي
   workflow_dispatch:
     inputs:
       mode:
@@ -78,7 +78,7 @@ jobs:
         run: |
           MODE="${{ github.event.inputs.mode }}"
           if [ -z "$MODE" ]; then
-            if [ "${{ github.event.schedule }}" = "0 21 * * *" ]; then
+            if [ "${{ github.event.schedule }}" = "17 21 * * *" ]; then
               MODE="report"
             else
               MODE="produce"
