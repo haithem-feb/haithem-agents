@@ -6,6 +6,7 @@ import math
 import time
 import base64
 import random
+import shutil
 import argparse
 import subprocess
 import urllib.request
@@ -561,7 +562,7 @@ def prefetch_all_media_parallel(plan: dict, work_dir: Path):
             log_step("[PREFETCH_TIMEOUT] Continuing with downloaded media assets.")
 
 
-# ================= محرك مجلس النماذج (مع مهلة صارمة وتجاوز سريع لـ OpenRouter) =================
+# ================= محرك مجلس النماذج =================
 def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_patterns: tuple) -> str:
     try:
         req = urllib.request.Request(models_url, headers={"Authorization": f"Bearer {api_key}", "User-Agent": UA_HEADERS["User-Agent"]})
@@ -676,7 +677,6 @@ def ask_llm_json(prompt: str, order: tuple = ("groq", "cloudflare", "nvidia", "g
                 except Exception as e2:
                     e = e2
                     err_str = str(e2)
-            # لا نعيد المحاولة على openrouter عند فشل JSON حتى لا يستهلك وقت الفصل
             if provider != "openrouter" and (isinstance(e, json.JSONDecodeError) or "JSON" in err_str or "delimiter" in err_str):
                 log_step(f"[LLM_RETRY_JSON] {provider} JSON parse failed; retrying once with compact output...")
                 compact_prompt = prompt + "\nIMPORTANT: Keep all strings concise (max 8 words) and strictly escape quotes so JSON is 100% valid."
@@ -1806,51 +1806,127 @@ def fetch_auto_music(query: str, work_dir: Path, last_music: str = "") -> tuple[
     return None, ""
 
 
+def get_slide_count(pptx_path: Path) -> int:
+    try:
+        return max(1, len(Presentation(str(pptx_path)).slides))
+    except Exception:
+        return 4
+
+
+def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: float = 2.6, fps: int = 24) -> bool:
+    if not (shutil.which("Xvfb") and shutil.which("libreoffice") and shutil.which("xdotool") and shutil.which("ffmpeg")):
+        return False
+
+    slides = get_slide_count(pptx_path)
+    total_sec = max(6.0, slides * seconds_per_slide + 2.0)
+    display = ":99"
+    env = os.environ.copy()
+    env["DISPLAY"] = display
+    env["HOME"] = "/tmp"
+
+    raw_capture = out_mp4.with_suffix(".capture.mp4")
+    xvfb = lo = rec = None
+    try:
+        xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1280x720x24", "-ac"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.2)
+        lo = subprocess.Popen(
+            ["libreoffice", "--headless", "--norestore", "--nofirststartwizard", "--impress", "--show", str(pptx_path)],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        time.sleep(5.5)
+        rec = subprocess.Popen(
+            [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-video_size", "1280x720", "-framerate", str(fps),
+                "-f", "x11grab", "-i", f"{display}.0",
+                "-t", f"{total_sec:.2f}",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast",
+                str(raw_capture),
+            ],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        for _ in range(max(0, slides - 1)):
+            time.sleep(seconds_per_slide)
+            subprocess.run(["xdotool", "key", "--clearmodifiers", "Right"], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        rec.wait(timeout=int(total_sec) + 35)
+        if not raw_capture.exists() or raw_capture.stat().st_size < 10000:
+            return False
+
+        vf = (
+            "scale=1080:-2:force_original_aspect_ratio=decrease,"
+            "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#0b0f19,"
+            "fps=24"
+        )
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw_capture), "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4)],
+            check=True, timeout=90,
+        )
+        return out_mp4.exists() and out_mp4.stat().st_size > 10000
+    except Exception as e:
+        log_step(f"[VIDEO_RECORD_WARN] {e}")
+        return False
+    finally:
+        for p in (rec, lo, xvfb):
+            if p and p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except Exception:
+                    p.kill()
+        if raw_capture.exists():
+            try:
+                raw_capture.unlink()
+            except Exception:
+                pass
+
+
 def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path, last_music: str = "") -> tuple[Path, str]:
-    pdf_path = work_dir / f"{pptx_path.stem}.pdf"
-    log_step("[VIDEO] Converting PPTX to PDF via LibreOffice...")
-    subprocess.run(["libreoffice", "--headless", "--convert-to", "pdf", "--outdir", str(work_dir), str(pptx_path)], check=True, timeout=90)
-    log_step("[VIDEO] Rendering PDF slides to PNG...")
-    subprocess.run(["pdftoppm", "-png", "-r", "160", str(pdf_path), str(work_dir / "slide")], check=True, timeout=60)
-    imgs = sorted(work_dir.glob("slide-*.png"))
-    if not imgs:
-        raise RuntimeError("No slide images generated.")
-
-    deck_slides_count = len(imgs)
-    if len(imgs) > 10:
-        step = (len(imgs) - 1) / 8.0
-        picked_idx = sorted(set(round(i * step) for i in range(9)))
-        imgs = [imgs[i] for i in picked_idx]
-
-    dur = 1.9
-    fade_d = 0.22
-    clips = []
-    lang = plan.get("language", "Arabic")
-    log_step(f"[VIDEO] Encoding {len(imgs)} TikTok clips with clean per-slide fades...")
-    for i, img in enumerate(imgs):
-        tk_frame = work_dir / f"tk_{i:02d}.jpg"
-        compose_tiktok_frame(img, i, len(imgs), deck_slides_count, plan["theme"], lang, tk_frame)
-        clip = work_dir / f"clip_{i:02d}.mp4"
-        fade_out_start = max(0.1, dur - fade_d)
-        vf = f"scale=1080:1920,fps=30,fade=t=in:st=0:d={fade_d},fade=t=out:st={fade_out_start:.2f}:d={fade_d},format=yuv420p"
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(tk_frame), "-vf", vf, "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)],
-            check=True,
-            timeout=45,
-        )
-        clips.append(clip)
-
     raw_mp4 = work_dir / "raw_tiktok.mp4"
-    if len(clips) == 1:
-        clips[0].replace(raw_mp4)
-    else:
-        concat_file = work_dir / "clips.txt"
-        concat_file.write_text("\n".join(f"file '{c.resolve()}'" for c in clips), encoding="utf-8")
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_mp4)],
-            check=True,
-            timeout=90,
-        )
+    log_step("[VIDEO] Attempting live LibreOffice Impress recording...")
+    recorded_ok = record_impress_video(pptx_path, raw_mp4, seconds_per_slide=2.6, fps=24)
+
+    if not recorded_ok:
+        pdf_path = work_dir / f"{pptx_path.stem}.pdf"
+        log_step("[VIDEO] Fallback: Converting PPTX to PDF via LibreOffice...")
+        subprocess.run(["libreoffice", "--headless", "--convert-to", "pdf", "--outdir", str(work_dir), str(pptx_path)], check=True, timeout=90)
+        log_step("[VIDEO] Rendering PDF slides to PNG...")
+        subprocess.run(["pdftoppm", "-png", "-r", "160", str(pdf_path), str(work_dir / "slide")], check=True, timeout=60)
+        imgs = sorted(work_dir.glob("slide-*.png"))
+        if not imgs:
+            raise RuntimeError("No slide images generated.")
+
+        deck_slides_count = len(imgs)
+        if len(imgs) > 10:
+            step = (len(imgs) - 1) / 8.0
+            picked_idx = sorted(set(round(i * step) for i in range(9)))
+            imgs = [imgs[i] for i in picked_idx]
+
+        dur = 1.9
+        fade_d = 0.22
+        clips = []
+        lang = plan.get("language", "Arabic")
+        log_step(f"[VIDEO] Encoding {len(imgs)} TikTok clips with clean per-slide fades...")
+        for i, img in enumerate(imgs):
+            tk_frame = work_dir / f"tk_{i:02d}.jpg"
+            compose_tiktok_frame(img, i, len(imgs), deck_slides_count, plan["theme"], lang, tk_frame)
+            clip = work_dir / f"clip_{i:02d}.mp4"
+            fade_out_start = max(0.1, dur - fade_d)
+            vf = f"scale=1080:1920,fps=30,fade=t=in:st=0:d={fade_d},fade=t=out:st={fade_out_start:.2f}:d={fade_d},format=yuv420p"
+            subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(tk_frame), "-vf", vf, "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)],
+                check=True, timeout=45,
+            )
+            clips.append(clip)
+
+        if len(clips) == 1:
+            clips[0].replace(raw_mp4)
+        else:
+            concat_file = work_dir / "clips.txt"
+            concat_file.write_text("\n".join(f"file '{c.resolve()}'" for c in clips), encoding="utf-8")
+            subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_mp4)],
+                check=True, timeout=90,
+            )
 
     final_mp4 = work_dir / f"{pptx_path.stem}_tiktok.mp4"
     music_query = plan.get("trend_brief", {}).get("music_query", "lofi chill beat")
@@ -1859,8 +1935,7 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path, last_music
     if track and track.exists():
         subprocess.run(
             ["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw_mp4), "-i", str(track), "-filter_complex", "[1:a]volume=0.45[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-shortest", str(final_mp4)],
-            check=True,
-            timeout=60,
+            check=True, timeout=60,
         )
     else:
         raw_mp4.rename(final_mp4)
