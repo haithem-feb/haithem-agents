@@ -58,7 +58,7 @@ jobs:
       - name: Install System Tools & Modern Arabic Font (Tajawal)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libreoffice poppler-utils ffmpeg curl fonts-dejavu-core
+          sudo apt-get install -y -qq libreoffice poppler-utils ffmpeg curl fonts-dejavu-core xvfb xdotool
           mkdir -p ~/.local/share/fonts
           curl -sL --max-time 30 "https://github.com/google/fonts/raw/main/ofl/tajawal/Tajawal-Regular.ttf" -o ~/.local/share/fonts/Tajawal-Regular.ttf
           curl -sL --max-time 30 "https://github.com/google/fonts/raw/main/ofl/tajawal/Tajawal-Bold.ttf" -o ~/.local/share/fonts/Tajawal-Bold.ttf
