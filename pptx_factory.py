@@ -59,7 +59,7 @@ UA_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
 }
 
-# ================= 4 مدارس تصميمية (فاتح وداكن) =================
+# ================= 6 مدارس تصميمية (فاتح وداكن) =================
 DESIGN_STYLES = [
     {
         "name": "Apple Dark Cyan",
@@ -203,15 +203,48 @@ def save_log(data: dict):
     LOG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _repair_json_text(txt: str) -> str:
+    """إصلاح الأخطاء البسيطة الشائعة في JSON الناتج عن النماذج (فواصل مفقودة، فواصل زائدة، أسطر جديدة داخل السلاسل)."""
+    s = txt.strip()
+    s = re.sub(r",\s*([}\]])", r"\1", s)
+    s = re.sub(r'("|\d|true|false|null|\}|\])\s*\n\s*(")', r"\1,\n\2", s)
+    s = re.sub(r'(\})\s*\n\s*(\{)', r"\1,\n\2", s)
+    s = re.sub(r'(")\s*\n\s*(\[|\{)', r"\1,\n\2", s)
+    # إغلاق الأقواس غير المغلقة إن انقطع الرد عند النهاية
+    open_braces = s.count("{") - s.count("}")
+    open_brackets = s.count("[") - s.count("]")
+    if open_brackets > 0:
+        s += "]" * open_brackets
+    if open_braces > 0:
+        s += "}" * open_braces
+    s = re.sub(r",\s*([}\]])", r"\1", s)
+    return s
+
+
 def parse_json_safe(raw: str) -> dict:
     txt = (raw or "").strip()
-    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", txt, flags=re.DOTALL)
+    fence = re.search(r"```(?:json)?\s*(\{.*)\s*```", txt, flags=re.DOTALL)
     if fence:
         txt = fence.group(1).strip()
     start, end = txt.find("{"), txt.rfind("}")
-    if start != -1 and end != -1 and end > start:
-        txt = txt[start:end + 1]
-    return json.loads(txt)
+    if start != -1:
+        txt = txt[start:end + 1] if (end != -1 and end > start) else txt[start:]
+    try:
+        return json.loads(txt)
+    except Exception:
+        repaired = _repair_json_text(txt)
+        try:
+            return json.loads(repaired)
+        except Exception:
+            # محاولة أخيرة: اقتطاع آخر كائن مكتمل داخل مصفوفة slides إن وُجدت
+            slides_match = re.search(r'"slides"\s*:\s*\[(.*)', repaired, flags=re.DOTALL)
+            if slides_match:
+                chunk = slides_match.group(1)
+                last_obj = chunk.rfind("}")
+                if last_obj != -1:
+                    candidate = '{"slides":[' + re.sub(r",\s*$", "", chunk[:last_obj + 1]) + "]}"
+                    return json.loads(_repair_json_text(candidate))
+            raise
 
 
 # ================= البحث الحقيقي + جلب الصور (Tavily) =================
@@ -373,7 +406,7 @@ def prefetch_all_media_parallel(plan: dict, work_dir: Path):
             log_step("[PREFETCH_TIMEOUT] Continuing with downloaded media assets.")
 
 
-# ================= محرك مجلس النماذج (6 مزوّدين بمهل سريعة) =================
+# ================= محرك مجلس النماذج (مع إعادة محاولة 503 وإصلاح JSON) =================
 def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_patterns: tuple) -> str:
     try:
         req = urllib.request.Request(models_url, headers={"Authorization": f"Bearer {api_key}", "User-Agent": UA_HEADERS["User-Agent"]})
@@ -420,26 +453,48 @@ def call_gemini_json(prompt: str) -> dict:
     return parse_json_safe(data["candidates"][0]["content"]["parts"][0]["text"])
 
 
-def ask_llm_json(prompt: str, order: tuple = ("gemini", "sambanova", "groq", "nvidia", "openrouter", "cloudflare")) -> dict:
+def _invoke_provider(provider: str, prompt: str) -> dict:
+    if provider == "gemini" and GEMINI_API_KEY:
+        return call_gemini_json(prompt)
+    if provider == "sambanova" and SAMBANOVA_API_KEY:
+        m = pick_openai_model("https://api.sambanova.ai/v1/models", SAMBANOVA_API_KEY, "Meta-Llama-3.3-70B-Instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
+        return call_openai_json("https://api.sambanova.ai/v1/chat/completions", SAMBANOVA_API_KEY, m, prompt)
+    if provider == "groq" and GROQ_API_KEY:
+        m = pick_openai_model("https://api.groq.com/openai/v1/models", GROQ_API_KEY, "llama-3.3-70b-versatile", (r"llama-4", r"qwen", r"llama-3\.3", r"deepseek"))
+        return call_openai_json("https://api.groq.com/openai/v1/chat/completions", GROQ_API_KEY, m, prompt)
+    if provider == "nvidia" and NVIDIA_API_KEY:
+        m = pick_openai_model("https://integrate.api.nvidia.com/v1/models", NVIDIA_API_KEY, "meta/llama-3.3-70b-instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
+        return call_openai_json("https://integrate.api.nvidia.com/v1/chat/completions", NVIDIA_API_KEY, m, prompt)
+    if provider == "openrouter" and OPENROUTER_API_KEY:
+        return call_openai_json("https://openrouter.ai/api/v1/chat/completions", OPENROUTER_API_KEY, "openrouter/free", prompt, {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem PPTX Factory"})
+    if provider == "cloudflare" and CF_API_TOKEN and CF_ACCOUNT_ID:
+        return call_openai_json(f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions", CF_API_TOKEN, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", prompt)
+    raise RuntimeError(f"{provider} not configured")
+
+
+def ask_llm_json(prompt: str, order: tuple = ("openrouter", "cloudflare", "groq", "nvidia", "gemini")) -> dict:
     errors = []
     for provider in order:
         try:
-            if provider == "gemini" and GEMINI_API_KEY:
-                return call_gemini_json(prompt)
-            if provider == "sambanova" and SAMBANOVA_API_KEY:
-                m = pick_openai_model("https://api.sambanova.ai/v1/models", SAMBANOVA_API_KEY, "Meta-Llama-3.3-70B-Instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
-                return call_openai_json("https://api.sambanova.ai/v1/chat/completions", SAMBANOVA_API_KEY, m, prompt)
-            if provider == "groq" and GROQ_API_KEY:
-                m = pick_openai_model("https://api.groq.com/openai/v1/models", GROQ_API_KEY, "llama-3.3-70b-versatile", (r"llama-4", r"qwen", r"llama-3\.3", r"deepseek"))
-                return call_openai_json("https://api.groq.com/openai/v1/chat/completions", GROQ_API_KEY, m, prompt)
-            if provider == "nvidia" and NVIDIA_API_KEY:
-                m = pick_openai_model("https://integrate.api.nvidia.com/v1/models", NVIDIA_API_KEY, "meta/llama-3.3-70b-instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
-                return call_openai_json("https://integrate.api.nvidia.com/v1/chat/completions", NVIDIA_API_KEY, m, prompt)
-            if provider == "openrouter" and OPENROUTER_API_KEY:
-                return call_openai_json("https://openrouter.ai/api/v1/chat/completions", OPENROUTER_API_KEY, "openrouter/free", prompt, {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem PPTX Factory"})
-            if provider == "cloudflare" and CF_API_TOKEN and CF_ACCOUNT_ID:
-                return call_openai_json(f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions", CF_API_TOKEN, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", prompt)
+            return _invoke_provider(provider, prompt)
         except Exception as e:
+            err_str = str(e)
+            if "503" in err_str:
+                log_step(f"[LLM_RETRY_503] {provider} returned 503; retrying once in 2s...")
+                time.sleep(2)
+                try:
+                    return _invoke_provider(provider, prompt)
+                except Exception as e2:
+                    e = e2
+                    err_str = str(e2)
+            # محاولة ثانية بمطالبة بإيجاز النصوص إذا فشل تحليل JSON
+            if isinstance(e, json.JSONDecodeError) or "JSON" in err_str or "delimiter" in err_str:
+                log_step(f"[LLM_RETRY_JSON] {provider} JSON parse failed; retrying with compact output...")
+                compact_prompt = prompt + "\nIMPORTANT: Keep all strings concise (max 8 words) and strictly escape quotes so JSON is 100% valid."
+                try:
+                    return _invoke_provider(provider, compact_prompt)
+                except Exception as e2:
+                    e = e2
             errors.append(f"{provider}: {e}")
             log_step(f"[LLM_FALLBACK] {provider} failed: {e}")
             time.sleep(0.5)
@@ -637,7 +692,7 @@ Return strictly valid JSON:
   ]
 }}
 Generate exactly {num_chapters} distinct chapters."""
-    blueprint = ask_llm_json(prompt, order=("gemini", "sambanova", "groq", "nvidia", "openrouter", "cloudflare"))
+    blueprint = ask_llm_json(prompt, order=("openrouter", "cloudflare", "groq", "nvidia", "gemini"))
 
     chosen_name = str(blueprint.get("chosen_style", "")).strip()
     style = next((s for s in DESIGN_STYLES if s["name"].lower() == chosen_name.lower() and s["name"] != last_style_name), None)
@@ -727,7 +782,7 @@ Return strictly valid JSON:
     }}
   ]
 }}"""
-        ch_data = ask_llm_json(prompt, order=("gemini", "sambanova", "groq", "nvidia", "openrouter", "cloudflare"))
+        ch_data = ask_llm_json(prompt, order=("openrouter", "cloudflare", "groq", "nvidia", "gemini"))
         ch_slides = ch_data.get("slides") or []
 
         for s in ch_slides[:ch_count]:
@@ -1456,7 +1511,7 @@ Return ONLY valid JSON:
   "fixed_tiktok_caption": "Improved caption if needed, else empty string"
 }}"""
         try:
-            verdict = ask_llm_json(critic_prompt, order=("groq", "sambanova", "nvidia", "gemini"))
+            verdict = ask_llm_json(critic_prompt, order=("groq", "openrouter", "nvidia", "gemini"))
         except Exception as e:
             log_step(f"[QA_CRITIC_SKIP] {e}")
             break
@@ -1489,7 +1544,7 @@ Fill any empty card `body`, ensure `chart` slides have 3 analytical `bullets`, a
 Return ONLY valid JSON:
 {{"fixed": [{{"index": 0, "slide": {{...}}}}]}}"""
         try:
-            fixed_res = ask_llm_json(fixer_prompt, order=("gemini", "groq", "sambanova", "nvidia"))
+            fixed_res = ask_llm_json(fixer_prompt, order=("openrouter", "groq", "nvidia", "gemini"))
             changed = False
             for item in fixed_res.get("fixed") or []:
                 idx = item.get("index")
