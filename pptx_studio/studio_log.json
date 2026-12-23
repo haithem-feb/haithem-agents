@@ -134,6 +134,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20261223_1539/presentation_20261223_1539.pptx",
       "video": "pptx_studio/run_20261223_1539/presentation_20261223_1539_tiktok.mp4"
+    },
+    {
+      "date": "2026-12-23",
+      "created_at": "2026-12-23T16:44:41Z",
+      "title": "Anatomy of the Human Heart",
+      "language": "English",
+      "theme": "Warm Magazine Editorial",
+      "template": "creative_v6_5",
+      "music": "track1.mp3",
+      "slides_count": 10,
+      "qa_status": "جولة 2 — التقييم: 9/10 (مقبول ✅)",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20261223_1642/presentation_20261223_1642.pptx",
+      "video": "pptx_studio/run_20261223_1642/presentation_20261223_1642_tiktok.mp4"
     }
   ],
   "orders": []
