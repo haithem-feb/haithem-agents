@@ -57,36 +57,34 @@ UA_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
 }
 
-DESIGN_PLAYBOOK = """CINEMATIC EDITORIAL DESIGN PLAYBOOK V3 (STRICT):
-1. Minimalist Editorial Style: NO heavy boxed cards. Floating bold typography, thin accent lines, huge numbers, and high contrast.
-2. Continuous Morph Choreography: Slides 1-4 feature the SAME cutout hero object gliding smoothly across positions.
-3. Concise Punchy Copy: Headings MAX 5 words. Every item/card MUST have BOTH a sharp title (2-4 words) AND a concrete body (6-11 words). Never leave body empty.
-4. Action Titles: Chart and data slides must state the insight directly.
-5. Strict Anti-Repetition: Vary layouts across remaining slides (full_bleed_hero, kpi_floating, chart, timeline_clean, comparison_table, big_quote)."""
-
 THEMES = [
     {
         "name": "Obsidian Cyan",
+        "best_for": "tech, AI, cybersecurity, data, fintech, space",
         "palette_prompt": "deep midnight navy #0B1120 and electric cyan #38BDF8 accents, cinematic studio lighting",
         "bg": (10, 14, 26), "card": (20, 29, 48), "accent": (56, 189, 248), "text": (248, 250, 252), "muted": (148, 163, 184),
     },
     {
         "name": "Carbon Amber",
+        "best_for": "business, finance, banking, luxury, economics, strategy",
         "palette_prompt": "matte obsidian #111115 and warm gold amber #F59E0B highlights, luxury cinematic dark aesthetic",
         "bg": (16, 16, 20), "card": (28, 28, 36), "accent": (245, 158, 11), "text": (250, 250, 250), "muted": (161, 161, 170),
     },
     {
         "name": "Crimson Noir",
+        "best_for": "medicine, cardiology, healthcare, history, urgency, automotive",
         "palette_prompt": "deep charcoal black #0E0B0D and dramatic crimson red #EF4444 accents, Apple keynote editorial lighting",
         "bg": (14, 11, 13), "card": (28, 22, 26), "accent": (239, 68, 68), "text": (248, 250, 252), "muted": (168, 162, 166),
     },
     {
         "name": "Forest Emerald",
+        "best_for": "environment, renewable energy, agriculture, sustainability, biology",
         "palette_prompt": "deep dark pine #061A16 and crisp emerald #10B981 accents, modern editorial tech lighting",
         "bg": (6, 26, 22), "card": (12, 44, 37), "accent": (16, 185, 129), "text": (240, 253, 250), "muted": (153, 246, 228),
     },
     {
         "name": "Royal Indigo",
+        "best_for": "education, psychology, marketing, startups, innovation, digital economy",
         "palette_prompt": "deep obsidian indigo #0F0E22 and luminous violet #A78BFA accents, futuristic editorial style",
         "bg": (15, 14, 34), "card": (27, 24, 58), "accent": (167, 139, 250), "text": (248, 250, 252), "muted": (165, 180, 252),
     },
@@ -227,6 +225,8 @@ def make_fullbleed_bg(src_img: Path, out_path: Path, dark_rgb: tuple, direction:
         for x in range(1920):
             alpha = int(235 * (1 - (x / 1920)) ** 1.1) + 45
             draw.line([(x, 0), (x, 1080)], fill=(r, g, b, min(242, alpha)))
+    elif direction == "center":
+        draw.rectangle([0, 0, 1920, 1080], fill=(r, g, b, 178))
     else:
         for x in range(1920):
             alpha = int(235 * ((x / 1920) ** 1.1)) + 45
@@ -416,23 +416,23 @@ def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path 
         return None
 
 
-# ================= الوكيل 0: Trend & Competitor Scout =================
+# ================= الوكيل 0: Trend Scout =================
 def agent_trend_scout(custom_topic: str, custom_lang: str, used_topics: list[str]) -> dict:
     lang = custom_lang or random.choice(["Arabic", "French", "English"])
+    if custom_topic:
+        return {"chosen_topic": custom_topic, "language": lang, "angle": "Cinematic editorial slide showcase", "music_query": "lofi chill beat"}
+
     trend_facts, _, _ = tavily_search("TikTok viral PowerPoint presentation design trends students 2026 aesthetic hooks", max_results=3)
     comp_facts, _, _ = tavily_search("مواضيع بحوث جامعية مطلوبة 2026 تصميم عروض بوربوينت تيك توك الجزائر", max_results=3)
     avoid = ", ".join(used_topics[-12:]) or "None"
 
-    if custom_topic:
-        return {"chosen_topic": custom_topic, "language": lang, "angle": "Cinematic editorial slide showcase", "music_query": "lofi chill beat"}
-
     prompt = f"""You are a TikTok Growth & Competitor Analyst for a PowerPoint design studio in Algeria.
-Analyze these live trend & competitor findings:
+Findings:
 {trend_facts}
 {comp_facts}
 
-Target presentation language: {lang}
-Avoid repeating these topics: {avoid}
+Target language: {lang}
+Avoid repeating: {avoid}
 
 Choose a SPECIFIC, visually iconic university/business topic with a strong 3D visual object (e.g., SpaceX & Reusable Rockets, AI in Cardiology, Maritime Logistics, Renewable Energy Turbines, FinTech in Algeria, Cybersecurity 2026).
 Return strictly valid JSON:
@@ -445,47 +445,114 @@ Return strictly valid JSON:
     return ask_llm_json(prompt)
 
 
-# ================= الوكيل 1: Creative Director =================
-def pick_non_repeating_theme(last_theme_name: str) -> dict:
-    pool = [t for t in THEMES if t["name"] != last_theme_name] or THEMES
-    return random.choice(pool)
-
-
-def agent_creative_director(trend_brief: dict, pages: int, last_theme_name: str = "") -> dict:
+# ================= الوكيل 1: Art Director & Master Outliner (يدعم أي عدد شرائح) =================
+def agent_art_director(trend_brief: dict, pages: int, last_theme_name: str = "") -> dict:
     lang = trend_brief["language"]
     topic = trend_brief["chosen_topic"]
-    theme = pick_non_repeating_theme(last_theme_name)
-    research_facts, refs, _ = tavily_search(f"{topic} statistics 2025 2026 report", max_results=4)
-    content_slides_count = max(5, pages - 2)
+    total_content = max(4, pages - 2)
+    use_dividers = pages > 12
+    num_chapters = 1 if pages <= 10 else max(2, min(6, round(total_content / 5.5)))
 
-    prompt = f"""You are the Lead Presentation Designer & Copywriter at a top agency in Algeria.
+    themes_desc = "\n".join(f"- {t['name']}: best for {t['best_for']}" for t in THEMES)
+    prompt = f"""You are the Chief Art Director & Presentation Architect for an Algerian design agency.
 Topic: {topic}
 Language: {lang}
-Visual Art Direction: {theme['name']}
-Verified Facts & Real Numbers (use these, never invent fake stats):
-{research_facts}
+Total slides requested: {pages} (Cover + {total_content} content slides + References)
+Chapters to plan: {num_chapters}
+Available visual themes (avoid repeating '{last_theme_name}' unless strongly needed):
+{themes_desc}
 
-{DESIGN_PLAYBOOK}
-
-ANTI-AI WRITING RULES (STRICT):
-- Write like a sharp human strategist, NOT a chatbot.
-- NEVER leave any card `body` or `bullets` empty. Every card MUST have `title` (2-4 words) AND `body` (7-12 concrete words).
-- Every slide heading: MAX 5 words.
-- `hero_word`: ONE massive dramatic word (or 2 short words) in {lang} to sit BEHIND the 3D hero cutout on the cover (e.g. "SPACEX", "CARDIO", "الذكاء", "ENERGIE").
-- For `tiktok_caption`: clean natural Arabic/Algerian style (1-2 lines max), NO prices, invite DM ('تواصلوا معنا في الخاص للتفاصيل أو الطلب 📩'), 4 relevant hashtags including #الجزائر (NEVER mention other countries).
-
+Design a cohesive visual identity and chapter outline for this presentation.
 Return strictly valid JSON:
 {{
-  "hero_word": "1-2 giant words for cover depth layer",
+  "chosen_theme": "Exact theme name from the list above",
+  "hero_word": "1-2 giant dramatic words in {lang} to sit BEHIND the 3D hero cutout on the cover",
   "title": "Sharp modern title in {lang} (max 6 words)",
   "subtitle": "Concrete value subtitle in {lang} (max 10 words)",
   "language": "{lang}",
   "cover_photo_query": "2-to-5 word English real photo search query for full-bleed cover",
-  "hero_object_prompt": "Single iconic 3D object representing {topic} (e.g. 'anatomical heart', 'space rocket', 'wind turbine', 'futuristic microchip')",
-  "tiktok_caption": "Clean Arabic TikTok caption for Algeria audience + DM call to action + 4 hashtags (#الجزائر #بوربوينت ...)",
+  "hero_object_prompt": "Single iconic 3D object representing {topic}",
+  "tiktok_caption": "Clean natural Arabic/Algerian caption (1-2 lines), NO prices, invite DM ('تواصلوا معنا في الخاص للتفاصيل أو الطلب 📩'), 4 hashtags including #الجزائر (NEVER mention other countries)",
+  "chapters": [
+    {{
+      "chapter_num": 1,
+      "chapter_title": "Short chapter title in {lang} (max 5 words)",
+      "search_query": "Specific English/French/Arabic Tavily research query for real 2025-2026 facts & stats in this chapter",
+      "photo_query": "English photo query for chapter divider background"
+    }}
+  ]
+}}
+Generate exactly {num_chapters} distinct, non-overlapping chapters."""
+    blueprint = ask_llm_json(prompt, order=("gemini", "sambanova", "groq", "nvidia", "openrouter", "cloudflare"))
+
+    chosen_name = str(blueprint.get("chosen_theme", "")).strip()
+    theme = next((t for t in THEMES if t["name"].lower() == chosen_name.lower()), None)
+    if not theme:
+        pool = [t for t in THEMES if t["name"] != last_theme_name] or THEMES
+        theme = random.choice(pool)
+
+    blueprint["theme"] = theme
+    blueprint["use_dividers"] = use_dividers
+    blueprint["trend_brief"] = trend_brief
+
+    chapters = blueprint.get("chapters") or [{"chapter_num": 1, "chapter_title": topic, "search_query": f"{topic} statistics 2025 2026", "photo_query": topic}]
+    blueprint["chapters"] = chapters[:num_chapters]
+    return blueprint
+
+
+# ================= الوكيل 1.5: Chapter Writer + Critic (بحث وكتابة ومراجعة لكل فصل) =================
+def generate_all_slides_by_chapter(blueprint: dict, pages: int) -> tuple[list[dict], list[str]]:
+    lang = blueprint["language"]
+    topic = blueprint["trend_brief"]["chosen_topic"]
+    chapters = blueprint["chapters"]
+    use_dividers = blueprint["use_dividers"]
+    total_content = max(4, pages - 2)
+    slides_budget = total_content - (len(chapters) if use_dividers else 0)
+    slides_budget = max(len(chapters) * 2, slides_budget)
+
+    base_per_ch = slides_budget // len(chapters)
+    rem = slides_budget % len(chapters)
+
+    all_slides = []
+    all_refs = []
+
+    for idx, ch in enumerate(chapters):
+        ch_count = base_per_ch + (1 if idx < rem else 0)
+        facts, refs, _ = tavily_search(ch.get("search_query") or f"{topic} {ch.get('chapter_title', '')} 2025 2026", max_results=3)
+        for r in refs:
+            if r not in all_refs:
+                all_refs.append(r)
+
+        if use_dividers:
+            all_slides.append({
+                "layout": "section_divider",
+                "chapter_num": idx + 1,
+                "heading": ch.get("chapter_title", f"Section {idx+1}"),
+                "photo_query": ch.get("photo_query") or ch.get("chapter_title") or topic,
+            })
+
+        morph_rule = (
+            "Slides 1, 2, 3 of this chapter MUST use layouts: 'morph_right', 'morph_left', 'morph_center_split' in that exact order. "
+            if idx == 0 and ch_count >= 3 else
+            "Do NOT use morph_right/morph_left/morph_center_split. "
+        )
+
+        prompt = f"""You are a Senior Presentation Writer crafting Chapter {idx+1}: "{ch.get('chapter_title')}" for a deck on "{topic}".
+Language: {lang}
+Verified Research Facts for this chapter (use real numbers, never invent fake stats):
+{facts}
+
+STRICT RULES:
+- Generate EXACTLY {ch_count} slides for this chapter.
+- {morph_rule}Mix editorial layouts: full_bleed_hero, kpi_floating, chart, timeline_clean, comparison_table, big_quote. Never repeat the same layout twice in a row.
+- Every heading: MAX 5 words (action/insight title).
+- NEVER leave any card `body` or `bullets` empty. Every card MUST have `title` (2-4 words) AND `body` (7-12 concrete words).
+
+Return strictly valid JSON:
+{{
   "slides": [
     {{
-      "layout": "morph_right | morph_left | morph_center_split | full_bleed_hero | kpi_floating | chart | timeline_clean | comparison_table | big_quote",
+      "layout": "full_bleed_hero | kpi_floating | chart | timeline_clean | comparison_table | big_quote | morph_right | morph_left | morph_center_split",
       "heading": "Max 5 words",
       "photo_query": "Short English real photo query (for full_bleed_hero)",
       "cards": [
@@ -495,55 +562,34 @@ Return strictly valid JSON:
       ],
       "bullets": ["7-11 concrete words", "7-11 concrete words", "7-11 concrete words"],
       "kpis": [{{"value": "74%", "label": "short label"}}, {{"value": "3.2x", "label": "short label"}}, {{"value": "2026", "label": "short label"}}],
-      "chart": {{"title": "Insight-driven short chart title", "labels": ["A", "B", "C", "D"], "values": [22, 48, 67, 89]}},
+      "chart": {{"title": "Short chart title", "labels": ["A", "B", "C", "D"], "values": [22, 48, 67, 89]}},
       "quote": {{"text": "Powerful 1-sentence key insight (max 15 words)", "author": "Short source or role"}},
       "table": {{"headers": ["Criteria", "Option A", "Option B"], "rows": [["Speed", "High", "Low"], ["Cost", "Optimal", "High"], ["Impact", "92%", "48%"]]}}
     }}
   ]
-}}
-CRITICAL STRUCTURE:
-- Slide 1 of `slides` MUST be `morph_right`
-- Slide 2 of `slides` MUST be `morph_left`
-- Slide 3 of `slides` MUST be `morph_center_split`
-- Remaining slides: mix `full_bleed_hero`, `kpi_floating`, `chart`, `timeline_clean`, `comparison_table`, `big_quote` (never repeating twice in a row).
-Generate exactly {content_slides_count} content slides."""
-    plan = ask_llm_json(prompt, order=("gemini", "sambanova", "groq", "nvidia", "openrouter", "cloudflare"))
-    plan["theme"] = theme
-    plan["references"] = refs
-    plan["trend_brief"] = trend_brief
-    return plan
+}}"""
+        ch_data = ask_llm_json(prompt, order=("gemini", "sambanova", "groq", "nvidia", "openrouter", "cloudflare"))
+        ch_slides = ch_data.get("slides") or []
+
+        # مراجعة سريعة لكل فصل عبر الناقد (Groq / NVIDIA / SambaNova)
+        if ch_slides and (GROQ_API_KEY or NVIDIA_API_KEY or SAMBANOVA_API_KEY):
+            critic_prompt = f"""Polish these {len(ch_slides)} slides in {lang}.
+JSON:
+{json.dumps({"slides": ch_slides}, ensure_ascii=False)}
+RULES: Keep exact slide count, schema, and layouts. Fix any empty card `body` with 7-11 concrete words. Ensure `chart` slides have 3 bullets. Remove AI clichés. Return ONLY valid JSON."""
+            try:
+                pol = ask_llm_json(critic_prompt, order=("groq", "nvidia", "sambanova", "openrouter"))
+                if isinstance(pol.get("slides"), list) and len(pol["slides"]) == len(ch_slides):
+                    ch_slides = pol["slides"]
+            except Exception as e:
+                print(f"[CRITIC_CH_{idx+1}_SKIP] {e}")
+
+        all_slides.extend(ch_slides[:ch_count])
+
+    return all_slides, all_refs[:6]
 
 
-# ================= الوكيل 1.5: Council Critic =================
-def agent_council_critic(plan: dict) -> dict:
-    if not (GROQ_API_KEY or NVIDIA_API_KEY or SAMBANOVA_API_KEY):
-        return plan
-    editable = {k: plan.get(k) for k in ("hero_word", "title", "subtitle", "language", "cover_photo_query", "hero_object_prompt", "tiktok_caption", "slides")}
-    prompt = f"""You are a strict Presentation Quality Editor for an Algerian PowerPoint studio.
-Review and polish this JSON slide deck plan:
-{json.dumps(editable, ensure_ascii=False)}
-
-STRICT RULES:
-1. Keep the EXACT JSON schema, keys, slide count, and language ({editable['language']}).
-2. Keep slides[0].layout='morph_right', slides[1].layout='morph_left', slides[2].layout='morph_center_split'.
-3. CHECK EVERY CARD in every slide: if any card has an empty or too-short `body`, write a sharp 7-11 word concrete explanation in {editable['language']}.
-4. For any `chart` slide, make sure `bullets` has 3 sharp short takeaways.
-5. For `tiktok_caption`: clean natural Arabic/Algerian style (1-2 lines), NO prices, invite DM ('تواصلوا معنا في الخاص للتفاصيل أو الطلب 📩'), use #الجزائر and 3 topic hashtags (NEVER mention Morocco or other countries).
-Return ONLY the improved valid JSON object."""
-    try:
-        polished = ask_llm_json(prompt, order=("groq", "nvidia", "sambanova", "openrouter"))
-        if isinstance(polished, dict) and isinstance(polished.get("slides"), list) and len(polished["slides"]) >= 4:
-            polished["theme"] = plan["theme"]
-            polished["references"] = plan["references"]
-            polished["trend_brief"] = plan["trend_brief"]
-            print("[COUNCIL_CRITIC] Plan polished successfully.")
-            return polished
-    except Exception as e:
-        print(f"[COUNCIL_CRITIC_SKIP] {e}")
-    return plan
-
-
-# ================= الوكيل 2: Cinematic V3 PPTX Designer =================
+# ================= الوكيل 2: Cinematic V4 PPTX Designer =================
 def add_slide_transition(slide, transition_name: str, use_morph: bool = False):
     if use_morph:
         p14_ns = "http://schemas.microsoft.com/office/powerpoint/2010/main"
@@ -623,7 +669,7 @@ def add_hero_picture(slide, img_path: Path, x, y, max_w, max_h):
         h = max_h
         w = max_h * ratio
     pic = slide.shapes.add_picture(str(img_path), x + (max_w - w) / 2, y + (max_h - h) / 2, width=w, height=h)
-    pic.name = "!!hero"  # يفعّل حركة الـ Morph التلقائية في PowerPoint عبر الشرائح المتتالية
+    pic.name = "!!hero"
     return pic
 
 
@@ -679,12 +725,9 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         fb_cover = make_fullbleed_bg(cover_raw, work_dir / "cover_fb.jpg", theme["bg"], direction="bottom")
         s0.shapes.add_picture(str(fb_cover), Inches(0), Inches(0), width=Inches(13.333), height=Inches(7.5))
 
-    # الطبقة الخلفية: كلمة عملاقة خلف العنصر
     hero_word = str(plan.get("hero_word") or str(plan.get("title", "")).split()[0]).upper()[:16]
     gtb = s0.shapes.add_textbox(Inches(0.4), Inches(1.15), Inches(12.53), Inches(2.8))
-    gtf = gtb.text_frame
-    gtf.word_wrap = False
-    gp = gtf.paragraphs[0]
+    gp = gtb.text_frame.paragraphs[0]
     gp.text = hero_word
     gp.font.name = font_name
     gp.font.size = Pt(108 if len(hero_word) <= 8 else 78)
@@ -692,12 +735,10 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     gp.font.color.rgb = RGBColor(235, 240, 250)
     gp.alignment = PP_ALIGN.CENTER
 
-    # الطبقة الوسطى: العنصر المقصوص فوق الكلمة العملاقة (يعطي عمق ثلاثي الأبعاد)
     if hero_asset and hero_asset.exists():
         hpic = add_hero_picture(s0, hero_asset, Inches(4.25), Inches(0.85), Inches(4.8), Inches(4.8))
         anim_ids.append(hpic.shape_id)
 
-    # الطبقة الأمامية السفلية: العنوان والسطر الفرعي
     add_thin_line(s0, Inches(5.65), Inches(5.55), Inches(2.0), Inches(0.06), acc_rgb)
     tb = s0.shapes.add_textbox(Inches(0.9), Inches(5.72), Inches(11.53), Inches(1.55))
     tf = tb.text_frame
@@ -721,20 +762,14 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     anim_ids.append(tb.shape_id)
     add_entrance_animations(s0, anim_ids, preset_idx=0)
 
-    # 2) شرائح المحتوى (الشرائح 2-4 Morph متتالي + الباقي تخطيطات تحريرية عائمة)
+    # 2) شرائح المحتوى والفصول
     prev_layout = ""
     for idx, sl in enumerate(plan.get("slides", []), start=2):
         slide = prs.slides.add_slide(blank)
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = bg_rgb
         layout = sl.get("layout", "full_bleed_hero")
-        if idx == 2:
-            layout = "morph_right"
-        elif idx == 3:
-            layout = "morph_left"
-        elif idx == 4:
-            layout = "morph_center_split"
-        elif layout == prev_layout:
+        if layout != "section_divider" and layout == prev_layout:
             layout = "full_bleed_hero" if layout != "full_bleed_hero" else "kpi_floating"
         prev_layout = layout
 
@@ -746,7 +781,36 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         bullets = [str(b).strip()[:100] for b in (sl.get("bullets") or []) if str(b).strip()][:3]
         h_txt = str(sl.get("heading", ""))[:60]
 
-        # ---- كوريغرافيا Morph: الشريحة 2 (يمين) والشريحة 3 (يسار) ----
+        # ---- فاصل فصل سينمائي (للعروض الطويلة > 12 شريحة) ----
+        if layout == "section_divider":
+            raw_d = fetch_or_generate_photo(sl.get("photo_query", h_txt), theme, work_dir / f"div_raw_{idx}.jpg", prefer_real=True)
+            if raw_d and raw_d.exists():
+                fb_d = make_fullbleed_bg(raw_d, work_dir / f"div_{idx}.jpg", theme["bg"], direction="center")
+                slide.shapes.add_picture(str(fb_d), Inches(0), Inches(0), width=Inches(13.333), height=Inches(7.5))
+            ch_num = int(sl.get("chapter_num", 1))
+            ntb = slide.shapes.add_textbox(Inches(0.9), Inches(2.0), Inches(11.53), Inches(1.4))
+            np = ntb.text_frame.paragraphs[0]
+            np.text = f"0{ch_num}" if ch_num < 10 else str(ch_num)
+            np.font.name = "DejaVu Sans"
+            np.font.size = Pt(72)
+            np.font.bold = True
+            np.font.color.rgb = acc_rgb
+            np.alignment = PP_ALIGN.CENTER
+
+            add_thin_line(slide, Inches(5.65), Inches(3.5), Inches(2.0), Inches(0.06), acc_rgb)
+            htb = slide.shapes.add_textbox(Inches(0.9), Inches(3.8), Inches(11.53), Inches(1.8))
+            htb.text_frame.word_wrap = True
+            hp = htb.text_frame.paragraphs[0]
+            hp.text = h_txt
+            hp.font.name = font_name
+            hp.font.size = Pt(fit_pt(h_txt, 42, 28))
+            hp.font.bold = True
+            hp.font.color.rgb = white_rgb
+            set_rtl(hp, is_rtl, center=True)
+            add_entrance_animations(slide, [ntb.shape_id, htb.shape_id], preset_idx=0)
+            continue
+
+        # ---- كوريغرافيا Morph: يمين / يسار ----
         if layout in ("morph_right", "morph_left") and hero_asset and hero_asset.exists():
             hero_on_right = (layout == "morph_right")
             hero_x = Inches(7.85) if hero_on_right else Inches(0.65)
@@ -756,9 +820,8 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             add_thin_line(slide, txt_x if not is_rtl else txt_x + Inches(5.1), Inches(0.95), Inches(1.5), Inches(0.07), acc_rgb)
 
             htb = slide.shapes.add_textbox(txt_x, Inches(1.15), Inches(6.6), Inches(1.1))
-            htf = htb.text_frame
-            htf.word_wrap = True
-            hp = htf.paragraphs[0]
+            htb.text_frame.word_wrap = True
+            hp = htb.text_frame.paragraphs[0]
             hp.text = h_txt
             hp.font.name = font_name
             hp.font.size = Pt(fit_pt(h_txt, 34, 28))
@@ -793,10 +856,9 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             add_entrance_animations(slide, s_anim, preset_idx=0)
             continue
 
-        # ---- كوريغرافيا Morph: الشريحة 4 (العنصر أسفل الوسط + نص مقسوم يمين ويسار) ----
+        # ---- كوريغرافيا Morph: أسفل الوسط + نص مقسوم ----
         if layout == "morph_center_split" and hero_asset and hero_asset.exists():
             add_hero_picture(slide, hero_asset, Inches(4.55), Inches(2.35), Inches(4.2), Inches(4.55))
-
             htb = slide.shapes.add_textbox(Inches(0.9), Inches(0.65), Inches(11.53), Inches(1.1))
             hp = htb.text_frame.paragraphs[0]
             hp.text = h_txt
@@ -807,9 +869,8 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             set_rtl(hp, is_rtl, center=True)
             s_anim.append(htb.shape_id)
 
-            positions = [(Inches(0.75), Inches(2.45)), (Inches(9.15), Inches(2.45))]
             for c_i, item in enumerate(cards[:2]):
-                px, py = positions[c_i]
+                px, py = [(Inches(0.75), Inches(2.45)), (Inches(9.15), Inches(2.45))][c_i]
                 add_thin_line(slide, px, py, Inches(3.4), Inches(0.05), acc_rgb)
                 ctb = slide.shapes.add_textbox(px, py + Inches(0.22), Inches(3.45), Inches(3.2))
                 ctf = ctb.text_frame
@@ -833,7 +894,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             add_entrance_animations(slide, s_anim, preset_idx=0)
             continue
 
-        # ---- تخطيط Full-Bleed Photo Hero (بدون مربعات) ----
+        # ---- Full-Bleed Photo Hero ----
         if layout == "full_bleed_hero":
             raw_p = fetch_or_generate_photo(sl.get("photo_query", h_txt), theme, work_dir / f"fb_raw_{idx}.jpg", prefer_real=True)
             if raw_p and raw_p.exists():
@@ -843,9 +904,8 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 add_thin_line(slide, tx if not is_rtl else Inches(11.0), Inches(1.05), Inches(1.4), Inches(0.08), acc_rgb)
 
                 htb = slide.shapes.add_textbox(tx, Inches(1.3), Inches(7.2), Inches(1.5))
-                htf = htb.text_frame
-                htf.word_wrap = True
-                hp = htf.paragraphs[0]
+                htb.text_frame.word_wrap = True
+                hp = htb.text_frame.paragraphs[0]
                 hp.text = h_txt
                 hp.font.name = font_name
                 hp.font.size = Pt(fit_pt(h_txt, 40, 26))
@@ -870,7 +930,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 add_entrance_animations(slide, s_anim, preset_idx=0)
                 continue
 
-        # ---- ترويسة الشرائح التحريرية (رقم خفيف + خط رفيع) ----
+        # ---- ترويسة الشرائح التحريرية ----
         htb = slide.shapes.add_textbox(Inches(0.85), Inches(0.55), Inches(11.63), Inches(0.85))
         hp = htb.text_frame.paragraphs[0]
         hp.text = f"{idx:02d}  /  {h_txt}" if not is_rtl else f"{h_txt}  /  {idx:02d}"
@@ -884,7 +944,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
 
         rendered = False
 
-        # أرقام KPI ضخمة عائمة بدون مربعات ثقيلة
         if layout == "kpi_floating" and sl.get("kpis"):
             for k_i, kpi in enumerate(sl["kpis"][:3]):
                 cx = Inches(0.85 + k_i * 4.0)
@@ -1005,7 +1064,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                     s_anim.append(pic.shape_id)
                 rendered = True
 
-        # التخطيط الافتراضي / timeline_clean: أعمدة تحريرية عائمة بأرقام ضخمة بدون مربعات
         if not rendered:
             ordered = list(reversed(cards[:3])) if is_rtl else cards[:3]
             for i, item in enumerate(ordered):
@@ -1045,7 +1103,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
 
         add_entrance_animations(slide, s_anim, preset_idx=idx)
 
-    # 3) شريحة المراجع النظيفة
+    # 3) شريحة المراجع
     ref_slide = prs.slides.add_slide(blank)
     ref_slide.background.fill.solid()
     ref_slide.background.fill.fore_color.rgb = bg_rgb
@@ -1065,29 +1123,29 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     rtf = rlist.text_frame
     rtf.word_wrap = True
     refs = plan.get("references") or ["Verified 2026 academic and market research reports."]
-    for i, rf in enumerate(refs[:4]):
+    for i, rf in enumerate(refs[:6]):
         parts = rf.split(" | ", 1)
         p = rtf.paragraphs[0] if i == 0 else rtf.add_paragraph()
         p.text = f"{i+1}. {parts[0]}"
         p.font.name = font_name
-        p.font.size = Pt(16)
+        p.font.size = Pt(15)
         p.font.bold = True
         p.font.color.rgb = txt_rgb
-        p.space_before = Pt(12 if i > 0 else 0)
+        p.space_before = Pt(10 if i > 0 else 0)
         if len(parts) > 1:
             pu = rtf.add_paragraph()
             pu.text = parts[1]
             pu.font.name = "DejaVu Sans"
-            pu.font.size = Pt(12)
+            pu.font.size = Pt(11)
             pu.font.color.rgb = acc_rgb
-            pu.space_after = Pt(6)
+            pu.space_after = Pt(4)
 
     add_entrance_animations(ref_slide, [rlist.shape_id], preset_idx=0)
     prs.save(str(out_pptx))
     return out_pptx
 
 
-# ================= الوكيل 3: Video Producer (ثابت بدون Zoom + انتقالات سلسة) =================
+# ================= الوكيل 3: Video Producer (ثابت بدون Zoom + معاينة ذكية لأي حجم عرض) =================
 def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_slides: int, theme: dict, out_path: Path):
     canvas = Image.new("RGB", (1080, 1920), theme["bg"])
     draw = ImageDraw.Draw(canvas)
@@ -1133,6 +1191,12 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     imgs = sorted(work_dir.glob("slide-*.png"))
     if not imgs:
         raise RuntimeError("No slide images generated.")
+
+    # للعروض الطويلة (20-30+ شريحة): اختيار 9 شرائح ممثلة لفيديو TikTok سريع واحترافي
+    if len(imgs) > 10:
+        step = (len(imgs) - 1) / 8.0
+        picked_idx = sorted(set(round(i * step) for i in range(9)))
+        imgs = [imgs[i] for i in picked_idx]
 
     dur = 1.9
     trans = 0.35
@@ -1185,8 +1249,7 @@ def get_zernio_tiktok_account_id() -> str:
     try:
         req = urllib.request.Request(f"{ZERNIO_BASE_URL}/accounts", headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=25) as res:
-            raw = res.read().decode("utf-8", errors="ignore")
-            data = json.loads(raw)
+            data = json.loads(res.read().decode("utf-8", errors="ignore"))
         accounts = data if isinstance(data, list) else (data.get("accounts") or data.get("data") or [])
         for acc in accounts:
             plat = str(acc.get("platform") or acc.get("provider") or acc.get("network") or "").lower()
@@ -1332,8 +1395,10 @@ def main():
     last_theme = projects[-1].get("theme", "") if projects else ""
 
     trend_brief = agent_trend_scout(args.topic.strip(), args.lang.strip(), used_topics)
-    plan = agent_creative_director(trend_brief, args.pages, last_theme_name=last_theme)
-    plan = agent_council_critic(plan)
+    plan = agent_art_director(trend_brief, args.pages, last_theme_name=last_theme)
+    slides, refs = generate_all_slides_by_chapter(plan, args.pages)
+    plan["slides"] = slides
+    plan["references"] = refs
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
     work_dir = OUTPUT_ROOT / f"run_{stamp}"
@@ -1343,16 +1408,18 @@ def main():
     mp4_path = agent_video_producer(pptx_path, plan, work_dir)
     post_status = auto_post_tiktok_zernio(mp4_path, plan.get("tiktok_caption", ""))
 
+    actual_slides = len(slides) + 2
     caption = (
-        f"🎬 فيديو TikTok سينمائي V3 ({plan['language']} | {plan['theme']['name']})\n"
+        f"🎬 فيديو TikTok سينمائي V4 ({plan['language']} | {plan['theme']['name']})\n"
         f"📌 العنوان: {plan['title']}\n"
+        f"📑 عدد الشرائح: {actual_slides}\n"
         f"📡 حالة النشر على TikTok: {post_status}\n\n"
         f"📝 وصف النشر:\n{plan.get('tiktok_caption', '')}\n"
         f"📲 رابط واتساب للرد على الزبائن: {WHATSAPP_LINK}\n"
         f"💳 BaridiMob RIP: {BARIDIMOB_RIP}"
     )
     tg_send_file("sendVideo", "video", mp4_path, caption)
-    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت السينمائي V3 + Morph ({args.pages} شرائح) — السعر للعميل: {calculate_price_da(args.pages)} دج")
+    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت السينمائي V4 + Morph ({actual_slides} شريحة) — السعر للعميل: {calculate_price_da(actual_slides)} دج")
 
     log["projects"].append({
         "date": today_str(),
@@ -1360,6 +1427,7 @@ def main():
         "title": plan["title"],
         "language": plan["language"],
         "theme": plan["theme"]["name"],
+        "slides_count": actual_slides,
         "tiktok_status": post_status,
         "pptx": str(pptx_path),
         "video": str(mp4_path),
