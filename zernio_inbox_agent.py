@@ -28,7 +28,12 @@ def load_state() -> dict:
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     if STATE_FILE.exists():
         try:
-            return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return {
+                    "replied_comments": list(data.get("replied_comments") or []),
+                    "replied_messages": list(data.get("replied_messages") or []),
+                }
         except Exception:
             pass
     return {"replied_comments": [], "replied_messages": []}
@@ -36,14 +41,14 @@ def load_state() -> dict:
 
 def save_state(state: dict):
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    state["replied_comments"] = state.get("replied_comments", [])[-500:]
-    state["replied_messages"] = state.get("replied_messages", [])[-500:]
+    state["replied_comments"] = list(dict.fromkeys(state.get("replied_comments", [])))[-500:]
+    state["replied_messages"] = list(dict.fromkeys(state.get("replied_messages", [])))[-500:]
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def tg_notify(text: str):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        print(text)
+        print(text, flush=True)
         return
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     req = urllib.request.Request(
@@ -54,7 +59,18 @@ def tg_notify(text: str):
     try:
         urllib.request.urlopen(req, timeout=20).read()
     except Exception as e:
-        print(f"[TG_ERR] {e}")
+        print(f"[TG_ERR] {e}", flush=True)
+
+
+def is_api_ok(res: dict | list | None) -> bool:
+    if res is None:
+        return False
+    if isinstance(res, dict):
+        if res.get("ok") is False or res.get("success") is False:
+            return False
+        if res.get("error"):
+            return False
+    return True
 
 
 def zernio_request(method: str, path: str, payload: dict | None = None) -> dict | list | None:
@@ -75,10 +91,10 @@ def zernio_request(method: str, path: str, payload: dict | None = None) -> dict 
             return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as e:
         err_body = e.read().decode("utf-8", errors="ignore")[:220]
-        print(f"[ZERNIO_HTTP {e.code}] {method} {path}: {err_body}")
+        print(f"[ZERNIO_HTTP {e.code}] {method} {path}: {err_body}", flush=True)
         return None
     except Exception as e:
-        print(f"[ZERNIO_ERR] {method} {path}: {e}")
+        print(f"[ZERNIO_ERR] {method} {path}: {e}", flush=True)
         return None
 
 
@@ -90,7 +106,8 @@ def get_tiktok_account_id() -> str:
         return ""
     accounts = data if isinstance(data, list) else (data.get("accounts") or data.get("data") or [])
     for acc in accounts:
-        if str(acc.get("platform", "")).lower() == "tiktok":
+        plat = str(acc.get("platform") or acc.get("provider") or acc.get("network") or "").lower()
+        if "tiktok" in plat:
             return str(acc.get("_id") or acc.get("id") or acc.get("accountId") or "").strip()
     return ""
 
@@ -107,13 +124,18 @@ def ask_llm_text(system_prompt: str, user_text: str) -> str:
             }
             req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=ua)
             with urllib.request.urlopen(req, timeout=45) as res:
-                data = json.loads(res.read().decode())
-            return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                data = json.loads(res.read().decode("utf-8", errors="ignore"))
+            parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+            txt = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict)).strip()
+            if txt:
+                return txt
         except Exception as e:
-            print(f"[GEMINI_WARN] {e}")
+            print(f"[GEMINI_WARN] {e}", flush=True)
 
     if GROQ_API_KEY:
         try:
+            headers = dict(ua)
+            headers["Authorization"] = f"Bearer {GROQ_API_KEY}"
             req = urllib.request.Request(
                 "https://api.groq.com/openai/v1/chat/completions",
                 data=json.dumps({
@@ -125,15 +147,20 @@ def ask_llm_text(system_prompt: str, user_text: str) -> str:
                     "temperature": 0.5,
                     "max_tokens": 280,
                 }).encode(),
-                headers=dict(ua, Authorization=f"Bearer {GROQ_API_KEY}"),
+                headers=headers,
             )
             with urllib.request.urlopen(req, timeout=45) as res:
-                return json.loads(res.read().decode())["choices"][0]["message"]["content"].strip()
+                data = json.loads(res.read().decode("utf-8", errors="ignore"))
+            txt = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            if txt:
+                return txt
         except Exception as e:
-            print(f"[GROQ_WARN] {e}")
+            print(f"[GROQ_WARN] {e}", flush=True)
 
     if CF_API_TOKEN and CF_ACCOUNT_ID:
         try:
+            headers = dict(ua)
+            headers["Authorization"] = f"Bearer {CF_API_TOKEN}"
             req = urllib.request.Request(
                 f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions",
                 data=json.dumps({
@@ -144,12 +171,15 @@ def ask_llm_text(system_prompt: str, user_text: str) -> str:
                     ],
                     "temperature": 0.5,
                 }).encode(),
-                headers=dict(ua, Authorization=f"Bearer {CF_API_TOKEN}"),
+                headers=headers,
             )
             with urllib.request.urlopen(req, timeout=45) as res:
-                return json.loads(res.read().decode())["choices"][0]["message"]["content"].strip()
+                data = json.loads(res.read().decode("utf-8", errors="ignore"))
+            txt = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            if txt:
+                return txt
         except Exception as e:
-            print(f"[CF_WARN] {e}")
+            print(f"[CF_WARN] {e}", flush=True)
 
     return "أهلاً بك 👋 تواصل معنا في الخاص أو عبر واتساب للتفاصيل والطلب."
 
@@ -166,7 +196,7 @@ COMMENT_SYSTEM_PROMPT = """أنت مساعد خدمة زبائن لاستودي�
 def process_comments(account_id: str, state: dict) -> int:
     replied = set(state.get("replied_comments", []))
     posts_res = zernio_request("GET", f"/inbox/comments?accountId={account_id}")
-    if not posts_res:
+    if not is_api_ok(posts_res):
         return 0
 
     posts = posts_res if isinstance(posts_res, list) else (posts_res.get("posts") or posts_res.get("data") or [])
@@ -176,14 +206,15 @@ def process_comments(account_id: str, state: dict) -> int:
         if not post_id:
             continue
         c_res = zernio_request("GET", f"/inbox/comments/{post_id}?accountId={account_id}")
-        if not c_res:
+        if not is_api_ok(c_res):
             continue
         comments = c_res if isinstance(c_res, list) else (c_res.get("comments") or c_res.get("data") or [])
         for c in comments[:15]:
             cid = str(c.get("_id") or c.get("id") or c.get("commentId") or "").strip()
             text = str(c.get("text") or c.get("content") or c.get("message") or "").strip()
             is_owner = bool(c.get("isOwner") or c.get("fromMe") or c.get("direction") == "outbound")
-            if not cid or not text or is_owner or cid in replied:
+            key = f"{post_id}:{cid}"
+            if not cid or not text or is_owner or key in replied or cid in replied:
                 continue
 
             reply_text = ask_llm_text(COMMENT_SYSTEM_PROMPT, text)
@@ -192,8 +223,8 @@ def process_comments(account_id: str, state: dict) -> int:
                 f"/inbox/comments/{post_id}",
                 {"accountId": account_id, "commentId": cid, "message": reply_text, "text": reply_text},
             )
-            if res is not None:
-                replied.add(cid)
+            if is_api_ok(res):
+                replied.add(key)
                 count += 1
                 tg_notify(f"💬 رد تلقائي على تعليق TikTok:\n• التعليق: {text[:120]}\n• الرد: {reply_text}")
 
@@ -219,7 +250,7 @@ DM_SYSTEM_PROMPT = f"""أنت مسؤول المبيعات وخدمة الزبا�
 def process_dms(account_id: str, state: dict) -> int:
     replied = set(state.get("replied_messages", []))
     conv_res = zernio_request("GET", f"/inbox/conversations?accountId={account_id}")
-    if not conv_res:
+    if not is_api_ok(conv_res):
         return 0
 
     convs = conv_res if isinstance(conv_res, list) else (conv_res.get("conversations") or conv_res.get("data") or [])
@@ -229,23 +260,22 @@ def process_dms(account_id: str, state: dict) -> int:
         if not conv_id:
             continue
         msg_res = zernio_request("GET", f"/inbox/conversations/{conv_id}/messages?accountId={account_id}")
-        if not msg_res:
+        if not is_api_ok(msg_res):
             continue
         msgs = msg_res if isinstance(msg_res, list) else (msg_res.get("messages") or msg_res.get("data") or [])
         if not msgs:
             continue
 
-        # آخر رسالة في المحادثة
         last_msg = msgs[-1]
         mid = str(last_msg.get("_id") or last_msg.get("id") or last_msg.get("messageId") or "").strip()
         text = str(last_msg.get("text") or last_msg.get("content") or last_msg.get("message") or "").strip()
         direction = str(last_msg.get("direction") or "").lower()
         is_outbound = bool(last_msg.get("fromMe") or last_msg.get("isOwner") or direction in ("outbound", "sent"))
+        key = f"{conv_id}:{mid}"
 
-        if not mid or not text or is_outbound or mid in replied:
+        if not mid or not text or is_outbound or key in replied or mid in replied:
             continue
 
-        # بناء سياق آخر 4 رسائل لرد ذكي ومتصل
         history_lines = []
         for m in msgs[-4:]:
             role = "الاستوديو" if (m.get("fromMe") or str(m.get("direction", "")).lower() in ("outbound", "sent")) else "الزبون"
@@ -260,8 +290,8 @@ def process_dms(account_id: str, state: dict) -> int:
             f"/inbox/conversations/{conv_id}/messages",
             {"accountId": account_id, "message": reply_text, "text": reply_text},
         )
-        if send_res is not None:
-            replied.add(mid)
+        if is_api_ok(send_res):
+            replied.add(key)
             count += 1
             zernio_request("POST", f"/inbox/conversations/{conv_id}/read", {"accountId": account_id})
             sender = conv.get("participantName") or conv.get("username") or conv_id[:10]
@@ -273,18 +303,18 @@ def process_dms(account_id: str, state: dict) -> int:
 
 def main():
     if not ZERNIO_API_KEY:
-        print("ZERNIO_API_KEY is missing.")
+        print("ZERNIO_API_KEY is missing.", flush=True)
         return
     account_id = get_tiktok_account_id()
     if not account_id:
-        print("No connected TikTok account found in Zernio.")
+        print("No connected TikTok account found in Zernio.", flush=True)
         return
 
     state = load_state()
     c_cnt = process_comments(account_id, state)
     d_cnt = process_dms(account_id, state)
     save_state(state)
-    print(f"[{datetime.now(timezone.utc).isoformat()}] Done — Comments replied: {c_cnt}, DMs replied: {d_cnt}")
+    print(f"[{datetime.now(timezone.utc).isoformat()}] Done — Comments replied: {c_cnt}, DMs replied: {d_cnt}", flush=True)
 
 
 if __name__ == "__main__":
