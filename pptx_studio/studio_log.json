@@ -90,6 +90,18 @@
       "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
       "pptx": "pptx_studio/run_20261223_1126/presentation_20261223_1126.pptx",
       "video": "pptx_studio/run_20261223_1126/presentation_20261223_1126_tiktok.mp4"
+    },
+    {
+      "date": "2026-12-23",
+      "created_at": "2026-12-23T12:09:45Z",
+      "title": "Le Bras Chirurgical Robotique",
+      "language": "French",
+      "theme": "Crimson Noir Keynote",
+      "slides_count": 10,
+      "qa_status": "جولة 1 — التقييم: 9/10 (مقبول ✅)",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "pptx": "pptx_studio/run_20261223_1207/presentation_20261223_1207.pptx",
+      "video": "pptx_studio/run_20261223_1207/presentation_20261223_1207_tiktok.mp4"
     }
   ],
   "orders": []
