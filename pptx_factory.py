@@ -12,6 +12,7 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import matplotlib
 matplotlib.use("Agg")
@@ -46,6 +47,7 @@ ZERNIO_BASE_URL = "https://zernio.com/api/v1"
 ZERNIO_API_KEY = os.getenv("ZERNIO_API_KEY", "").strip()
 ZERNIO_ACCOUNT_ID = os.getenv("ZERNIO_ACCOUNT_ID", "").strip()
 TIKTOK_PUBLISH_MODE = os.getenv("TIKTOK_PUBLISH_MODE", "direct").strip() or "direct"
+TIKTOK_PRIVACY_LEVEL = os.getenv("TIKTOK_PRIVACY_LEVEL", "PUBLIC_TO_EVERYONE").strip() or "PUBLIC_TO_EVERYONE"
 
 BARIDIMOB_RIP = "00799999002910315844"
 OUTPUT_ROOT = Path("pptx_studio")
@@ -112,10 +114,12 @@ DESIGN_STYLES = [
 TRANSITIONS = ["push", "cover", "fade", "wipe"]
 XFADE_LIST = ["smoothleft", "fade", "slideleft", "wipeleft"]
 
+# فلاتر OOXML حقيقية تعمل في PowerPoint مع التنعيم الفيزيائي decel
 ANIM_PRESETS = [
-    {"preset_id": "10", "filter": "fade", "subtype": "0", "dur": "420"},
-    {"preset_id": "2",  "filter": "",     "subtype": "4", "dur": "460"},
-    {"preset_id": "1",  "filter": "",     "subtype": "8", "dur": "440"},
+    {"preset_id": "10", "filter": "fade",       "subtype": "0", "dur": "380"},
+    {"preset_id": "22", "filter": "wipe(up)",   "subtype": "4", "dur": "420"},
+    {"preset_id": "22", "filter": "wipe(left)", "subtype": "8", "dur": "400"},
+    {"preset_id": "9",  "filter": "dissolve",   "subtype": "0", "dur": "400"},
 ]
 
 _REMBG_SESSION = None
@@ -275,6 +279,8 @@ def make_cutout_png(src_img: Path, out_path: Path) -> Path | None:
 
 
 def fetch_or_generate_photo(query: str, theme: dict, out_path: Path, prefer_real: bool = True) -> Path | None:
+    if out_path.exists() and out_path.stat().st_size > 5000:
+        return out_path
     if prefer_real and TAVILY_API_KEY and query:
         _, _, imgs = tavily_search(f"{query} cinematic high resolution photography", max_results=3, include_images=True)
         for u in imgs[:5]:
@@ -282,6 +288,39 @@ def fetch_or_generate_photo(query: str, theme: dict, out_path: Path, prefer_real
             if got:
                 return got
     return generate_cf_image(query, theme, out_path)
+
+
+def prefetch_all_media_parallel(plan: dict, work_dir: Path):
+    """جلب وتوليد جميع صور العرض بالتوازي لتسريع العروض الطويلة (20-30 شريحة)."""
+    theme = plan["theme"]
+    tasks = []
+    tasks.append(("cf_isolated", plan.get("hero_object_prompt", plan.get("title", "")), work_dir / "hero_raw.png"))
+    tasks.append(("photo", plan.get("cover_photo_query", plan.get("title", "")), work_dir / "cover_raw.jpg"))
+
+    for idx, sl in enumerate(plan.get("slides", []), start=2):
+        layout = sl.get("layout", "")
+        h_txt = str(sl.get("heading", ""))[:60]
+        if layout == "section_divider":
+            tasks.append(("photo", sl.get("photo_query", h_txt), work_dir / f"div_raw_{idx}.jpg"))
+        elif layout == "full_bleed_hero":
+            tasks.append(("photo", sl.get("photo_query", h_txt), work_dir / f"fb_raw_{idx}.jpg"))
+
+    def _run(task):
+        kind, q, path = task
+        if path.exists() and path.stat().st_size > 5000:
+            return
+        if kind == "cf_isolated":
+            generate_cf_image(q, theme, path, isolated_object=True)
+        else:
+            fetch_or_generate_photo(q, theme, path, prefer_real=True)
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        futs = [ex.submit(_run, t) for t in tasks]
+        for f in as_completed(futs):
+            try:
+                f.result()
+            except Exception as e:
+                print(f"[PREFETCH_WARN] {e}")
 
 
 # ================= محرك مجلس النماذج (6 مزوّدين) =================
@@ -358,6 +397,8 @@ def ask_llm_json(prompt: str, order: tuple = ("gemini", "sambanova", "groq", "nv
 
 
 def generate_cf_image(prompt: str, theme: dict, out_path: Path, isolated_object: bool = False) -> Path | None:
+    if out_path.exists() and out_path.stat().st_size > 5000:
+        return out_path
     if not (CF_API_TOKEN and CF_ACCOUNT_ID and prompt):
         return None
     if isolated_object:
@@ -402,7 +443,12 @@ def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path 
         fp = font_manager.FontProperties(fname=font_path) if font_path else None
 
         shaped_labels = [shape_for_matplotlib(str(lb)[:16]) for lb in labels[:5]]
-        num_vals = [float(v) for v in values[:5]]
+
+        def _clean_num(val) -> float:
+            m = re.search(r"-?\d+(?:\.\d+)?", str(val).replace(",", ""))
+            return float(m.group(0)) if m else 0.0
+
+        num_vals = [_clean_num(v) for v in values[:5]]
         title_str = shape_for_matplotlib(str(chart_data.get("title", ""))[:46])
 
         fig, ax = plt.subplots(figsize=(7.2, 4.4), dpi=180)
@@ -412,7 +458,7 @@ def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path 
         if chart_type == "donut" and all(v >= 0 for v in num_vals) and sum(num_vals) > 0:
             max_i = num_vals.index(max(num_vals))
             colors = [acc_hex if i == max_i else (mut_hex if i % 2 == 0 else "#%02x%02x%02x" % theme["line"]) for i in range(len(num_vals))]
-            wedges, texts = ax.pie(
+            _, texts = ax.pie(
                 num_vals, labels=shaped_labels, colors=colors, startangle=140,
                 wedgeprops=dict(width=0.38, edgecolor=bg_hex, linewidth=2),
                 textprops=dict(color=txt_hex, fontsize=11),
@@ -521,6 +567,7 @@ Return strictly valid JSON:
   "hero_word": "1-2 giant dramatic words in {lang} for the cover",
   "title": "Sharp modern title in {lang} (max 6 words)",
   "subtitle": "Concrete value subtitle in {lang} (max 10 words)",
+  "cover_speaker_notes": "2-3 natural spoken sentences in {lang} to open the presentation",
   "language": "{lang}",
   "cover_photo_query": "2-to-5 word English real photo search query for cover",
   "hero_object_prompt": "Single iconic 3D object representing {topic}",
@@ -551,7 +598,7 @@ Generate exactly {num_chapters} distinct chapters."""
     return blueprint
 
 
-# ================= الوكيل 1.5: Chapter Writer + Critic =================
+# ================= الوكيل 1.5: Chapter Writer (مع Speaker Notes) =================
 def generate_all_slides_by_chapter(blueprint: dict, pages: int) -> tuple[list[dict], list[str]]:
     lang = blueprint["language"]
     topic = blueprint["trend_brief"]["chosen_topic"]
@@ -579,6 +626,7 @@ def generate_all_slides_by_chapter(blueprint: dict, pages: int) -> tuple[list[di
                 "chapter_title": ch_title,
                 "heading": ch_title,
                 "photo_query": ch.get("photo_query") or ch_title or topic,
+                "speaker_notes": f"Introduction to section {idx+1}: {ch_title}.",
             })
 
         morph_rule = (
@@ -597,7 +645,8 @@ STRICT RULES:
 - {morph_rule}Mix layouts: full_bleed_hero, kpi_floating, chart, timeline_clean, comparison_table, big_quote. Never repeat the same layout twice in a row.
 - Every heading: MAX 5 words.
 - NEVER leave any card `body` or `bullets` empty. Every card MUST have `title` (2-4 words) AND `body` (7-12 concrete words).
-- For `chart`, choose the best `type`: "bar" (comparisons), "donut" (percentages/shares), or "line" (growth over time).
+- Every slide MUST include `speaker_notes`: 2-3 clear spoken sentences in {lang} explaining the slide to an audience.
+- For `chart`, choose the best `type`: "bar", "donut", or "line".
 
 Return strictly valid JSON:
 {{
@@ -605,6 +654,7 @@ Return strictly valid JSON:
     {{
       "layout": "full_bleed_hero | kpi_floating | chart | timeline_clean | comparison_table | big_quote | morph_right | morph_left | morph_center_split",
       "heading": "Max 5 words",
+      "speaker_notes": "2-3 clear spoken sentences in {lang} for the presenter",
       "photo_query": "Short English real photo query (for full_bleed_hero)",
       "cards": [
         {{"title": "2-4 words", "body": "7-12 concrete words explaining this point clearly"}},
@@ -622,18 +672,6 @@ Return strictly valid JSON:
         ch_data = ask_llm_json(prompt, order=("gemini", "sambanova", "groq", "nvidia", "openrouter", "cloudflare"))
         ch_slides = ch_data.get("slides") or []
 
-        if ch_slides and (GROQ_API_KEY or NVIDIA_API_KEY or SAMBANOVA_API_KEY):
-            critic_prompt = f"""Polish these {len(ch_slides)} slides in {lang}.
-JSON:
-{json.dumps({"slides": ch_slides}, ensure_ascii=False)}
-RULES: Keep exact slide count, schema, and layouts. Fix any empty card `body` with 7-11 concrete words. Ensure `chart` slides have 3 bullets. Remove AI clichés. Return ONLY valid JSON."""
-            try:
-                pol = ask_llm_json(critic_prompt, order=("groq", "nvidia", "sambanova", "openrouter"))
-                if isinstance(pol.get("slides"), list) and len(pol["slides"]) == len(ch_slides):
-                    ch_slides = pol["slides"]
-            except Exception as e:
-                print(f"[CRITIC_CH_{idx+1}_SKIP] {e}")
-
         for s in ch_slides[:ch_count]:
             s["chapter_num"] = idx + 1
             s["chapter_title"] = ch_title
@@ -642,7 +680,7 @@ RULES: Keep exact slide count, schema, and layouts. Fix any empty card `body` wi
     return all_slides, all_refs[:6]
 
 
-# ================= الوكيل 2: Multi-Style V5 PPTX Designer =================
+# ================= الوكيل 2: Multi-Style V6.1 PPTX Designer =================
 def add_slide_transition(slide, transition_name: str, use_morph: bool = False):
     if use_morph:
         p14_ns = "http://schemas.microsoft.com/office/powerpoint/2010/main"
@@ -654,23 +692,22 @@ def add_slide_transition(slide, transition_name: str, use_morph: bool = False):
 
 
 def add_entrance_animations(slide, shape_ids: list[int], preset_idx: int = 0):
+    """حركات دخول بفلاتر OOXML حقيقية + تنعيم فيزيائي (decel=80000) + تتابع سريع 110ms."""
     if not shape_ids:
         return
     preset = ANIM_PRESETS[preset_idx % len(ANIM_PRESETS)]
     par_blocks = []
     cid = 3
     for i, spid in enumerate(shape_ids[:10]):
-        node_type = "withEffect" if i == 0 else "afterEffect"
-        delay = 0 if i == 0 else 130
+        delay = i * 110
         anim_tag = (
-            f'<p:animEffect transition="in" filter="{preset["filter"]}"><p:cBhvr><p:cTn id="{cid+4}" dur="{preset["dur"]}"/>'
+            f'<p:animEffect transition="in" filter="{preset["filter"]}"><p:cBhvr><p:cTn id="{cid+4}" dur="{preset["dur"]}" decel="80000"/>'
             f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect>'
-            if preset["filter"] else ""
         )
         par_blocks.append(
             f'<p:par><p:cTn id="{cid}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst>'
             f'<p:childTnLst><p:par><p:cTn id="{cid+1}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst>'
-            f'<p:childTnLst><p:par><p:cTn id="{cid+2}" presetID="{preset["preset_id"]}" presetClass="entr" presetSubtype="{preset["subtype"]}" fill="hold" nodeType="{node_type}">'
+            f'<p:childTnLst><p:par><p:cTn id="{cid+2}" presetID="{preset["preset_id"]}" presetClass="entr" presetSubtype="{preset["subtype"]}" fill="hold" nodeType="withEffect" decel="80000">'
             f'<p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
             f'<p:set><p:cBhvr><p:cTn id="{cid+3}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
             f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>'
@@ -689,6 +726,11 @@ def add_entrance_animations(slide, shape_ids: list[int], preset_idx: int = 0):
         f'</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>'
     )
     slide._element.append(parse_xml(timing_xml))
+
+
+def set_speaker_notes(slide, notes_text: str):
+    if notes_text and str(notes_text).strip():
+        slide.notes_slide.notes_text_frame.text = str(notes_text).strip()
 
 
 def set_rtl(paragraph, is_rtl: bool, center: bool = False):
@@ -720,12 +762,12 @@ def add_chapter_footer(slide, slide_num: int, total_slides: int, chapter_title: 
     acc_rgb = RGBColor(*theme["accent"])
     add_thin_line(slide, Inches(0.85), Inches(6.95), Inches(11.63), Inches(0.02), line_rgb)
     prog_w = 11.63 * (slide_num / max(1, total_slides))
-    add_thin_line(slide, Inches(0.85), Inches(6.95), Inches(prog_w), Inches(0.03), acc_rgb)
+    prog_x = (0.85 + 11.63 - prog_w) if is_rtl else 0.85
+    add_thin_line(slide, Inches(prog_x), Inches(6.95), Inches(prog_w), Inches(0.03), acc_rgb)
 
     ftb = slide.shapes.add_textbox(Inches(0.85), Inches(7.02), Inches(11.63), Inches(0.38))
     fp = ftb.text_frame.paragraphs[0]
-    label = f"{chapter_title[:40]}   •   {slide_num:02d} / {total_slides:02d}"
-    fp.text = label
+    fp.text = f"{chapter_title[:40]}   •   {slide_num:02d} / {total_slides:02d}"
     fp.font.name = font_name
     fp.font.size = Pt(11)
     fp.font.color.rgb = mut_rgb
@@ -762,6 +804,8 @@ def normalize_cards(sl: dict) -> list[dict]:
 
 
 def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
+    prefetch_all_media_parallel(plan, work_dir)
+
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -782,22 +826,24 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     trans = random.choice(TRANSITIONS)
     total_slides = len(plan.get("slides", [])) + 2
 
-    hero_raw = generate_cf_image(plan.get("hero_object_prompt", plan.get("title", "")), theme, work_dir / "hero_raw.png", isolated_object=True)
-    hero_cutout = make_cutout_png(hero_raw, work_dir / "hero_cutout.png") if hero_raw and hero_raw.exists() else None
-    hero_asset = hero_cutout if (hero_cutout and hero_cutout.exists()) else hero_raw
+    hero_raw = work_dir / "hero_raw.png"
+    hero_cutout = work_dir / "hero_cutout.png"
+    if not hero_cutout.exists() and hero_raw.exists():
+        make_cutout_png(hero_raw, hero_cutout)
+    hero_asset = hero_cutout if hero_cutout.exists() else (hero_raw if hero_raw.exists() else None)
 
-    # ================= 1) الغلاف حسب المدرسة التصميمية =================
+    # ================= 1) الغلاف =================
     s0 = prs.slides.add_slide(blank)
     s0.background.fill.solid()
     s0.background.fill.fore_color.rgb = bg_rgb
     add_slide_transition(s0, trans, use_morph=False)
+    set_speaker_notes(s0, plan.get("cover_speaker_notes") or f"{plan.get('title', '')}. {plan.get('subtitle', '')}")
     anim_ids = []
 
-    cover_raw = fetch_or_generate_photo(plan.get("cover_photo_query", plan.get("title", "")), theme, work_dir / "cover_raw.jpg", prefer_real=True)
+    cover_raw = work_dir / "cover_raw.jpg"
 
     if is_light:
-        # غلاف فاتح تحريري (Swiss / Consulting / Warm Magazine): نصف صورة + نصف تايبوغرافي جريء
-        if cover_raw and cover_raw.exists():
+        if cover_raw.exists():
             im = ImageOps.fit(Image.open(cover_raw).convert("RGB"), (960, 1080), method=Image.Resampling.LANCZOS)
             half_path = work_dir / "cover_half.jpg"
             im.save(half_path, quality=92)
@@ -827,12 +873,10 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         set_rtl(p2, is_rtl)
         anim_ids.append(tb.shape_id)
         if hero_asset and hero_asset.exists():
-            # نضع العنصر البطل بحجم صغير أنيق لتفعيل انتقال Morph للشريحة التالية
             hpic = add_hero_picture(s0, hero_asset, Inches(0.5) if is_rtl else Inches(9.2), Inches(5.3), Inches(1.8), Inches(1.8))
             anim_ids.append(hpic.shape_id)
     else:
-        # غلاف داكن سينمائي (Apple Dark): صورة كاملة + كلمة عملاقة خلف العنصر المقصوص
-        if cover_raw and cover_raw.exists():
+        if cover_raw.exists():
             fb_cover = make_fullbleed_bg(cover_raw, work_dir / "cover_fb.jpg", theme["bg"], direction="bottom")
             s0.shapes.add_picture(str(fb_cover), Inches(0), Inches(0), width=Inches(13.333), height=Inches(7.5))
 
@@ -844,7 +888,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         gp.font.size = Pt(108 if len(hero_word) <= 8 else 78)
         gp.font.bold = True
         gp.font.color.rgb = RGBColor(235, 240, 250)
-        gp.alignment = PP_ALIGN.CENTER
+        set_rtl(gp, is_rtl, center=True)
 
         if hero_asset and hero_asset.exists():
             hpic = add_hero_picture(s0, hero_asset, Inches(4.25), Inches(0.85), Inches(4.8), Inches(4.8))
@@ -874,12 +918,14 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
 
     add_entrance_animations(s0, anim_ids, preset_idx=0)
 
-    # ================= 2) شرائح المحتوى والفصول =================
+    # ================= 2) شرائح المحتوى =================
     prev_layout = ""
     for idx, sl in enumerate(plan.get("slides", []), start=2):
         slide = prs.slides.add_slide(blank)
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = bg_rgb
+        set_speaker_notes(slide, sl.get("speaker_notes") or sl.get("heading", ""))
+
         layout = sl.get("layout", "full_bleed_hero")
         if layout != "section_divider" and layout == prev_layout:
             layout = "full_bleed_hero" if layout != "full_bleed_hero" else "kpi_floating"
@@ -894,14 +940,14 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         h_txt = str(sl.get("heading", ""))[:60]
         ch_title = str(sl.get("chapter_title") or plan.get("title", ""))
 
-        # شريط علوي رفيع لمدرسة Corporate Consulting
         if archetype == "consulting_pro" and layout not in ("section_divider", "full_bleed_hero"):
             add_thin_line(slide, Inches(0), Inches(0), Inches(13.333), Inches(0.14), acc_rgb)
 
-        # فاصل فصل سينمائي
         if layout == "section_divider":
-            raw_d = fetch_or_generate_photo(sl.get("photo_query", h_txt), theme, work_dir / f"div_raw_{idx}.jpg", prefer_real=True)
-            if raw_d and raw_d.exists():
+            raw_d = work_dir / f"div_raw_{idx}.jpg"
+            if not raw_d.exists():
+                fetch_or_generate_photo(sl.get("photo_query", h_txt), theme, raw_d, prefer_real=True)
+            if raw_d.exists():
                 fb_d = make_fullbleed_bg(raw_d, work_dir / f"div_{idx}.jpg", (12, 16, 28), direction="center")
                 slide.shapes.add_picture(str(fb_d), Inches(0), Inches(0), width=Inches(13.333), height=Inches(7.5))
             ch_num = int(sl.get("chapter_num", 1))
@@ -927,7 +973,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             add_entrance_animations(slide, [ntb.shape_id, htb.shape_id], preset_idx=0)
             continue
 
-        # كوريغرافيا Morph (يمين / يسار)
         if layout in ("morph_right", "morph_left") and hero_asset and hero_asset.exists():
             hero_on_right = (layout == "morph_right")
             hero_x = Inches(7.85) if hero_on_right else Inches(0.65)
@@ -971,10 +1016,9 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                     set_rtl(p2, is_rtl)
                 s_anim.append(ctb.shape_id)
             add_chapter_footer(slide, idx, total_slides, ch_title, theme, font_name, is_rtl)
-            add_entrance_animations(slide, s_anim, preset_idx=0)
+            add_entrance_animations(slide, s_anim, preset_idx=idx)
             continue
 
-        # كوريغرافيا Morph (وسط + نص مقسوم)
         if layout == "morph_center_split" and hero_asset and hero_asset.exists():
             add_hero_picture(slide, hero_asset, Inches(4.55), Inches(2.15), Inches(4.2), Inches(4.4))
             htb = slide.shapes.add_textbox(Inches(0.9), Inches(0.6), Inches(11.53), Inches(1.05))
@@ -1010,13 +1054,14 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                     set_rtl(p2, is_rtl)
                 s_anim.append(ctb.shape_id)
             add_chapter_footer(slide, idx, total_slides, ch_title, theme, font_name, is_rtl)
-            add_entrance_animations(slide, s_anim, preset_idx=0)
+            add_entrance_animations(slide, s_anim, preset_idx=idx)
             continue
 
-        # Full-Bleed Photo Hero
         if layout == "full_bleed_hero":
-            raw_p = fetch_or_generate_photo(sl.get("photo_query", h_txt), theme, work_dir / f"fb_raw_{idx}.jpg", prefer_real=True)
-            if raw_p and raw_p.exists():
+            raw_p = work_dir / f"fb_raw_{idx}.jpg"
+            if not raw_p.exists():
+                fetch_or_generate_photo(sl.get("photo_query", h_txt), theme, raw_p, prefer_real=True)
+            if raw_p.exists():
                 fb_p = make_fullbleed_bg(raw_p, work_dir / f"fb_{idx}.jpg", (10, 14, 24), direction=("right" if is_rtl else "left"))
                 slide.shapes.add_picture(str(fb_p), Inches(0), Inches(0), width=Inches(13.333), height=Inches(7.5))
                 tx = Inches(5.2) if is_rtl else Inches(0.85)
@@ -1046,10 +1091,9 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                     bp.space_after = Pt(22)
                     set_rtl(bp, is_rtl)
                 s_anim.append(btb.shape_id)
-                add_entrance_animations(slide, s_anim, preset_idx=0)
+                add_entrance_animations(slide, s_anim, preset_idx=idx)
                 continue
 
-        # ترويسة الشرائح التحريرية
         htb = slide.shapes.add_textbox(Inches(0.85), Inches(0.5), Inches(11.63), Inches(0.85))
         hp = htb.text_frame.paragraphs[0]
         hp.text = f"{idx:02d}  /  {h_txt}" if not is_rtl else f"{h_txt}  /  {idx:02d}"
@@ -1125,10 +1169,12 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         elif layout == "comparison_table" and sl.get("table") and sl["table"].get("rows"):
             tbl_data = sl["table"]
             headers = (tbl_data.get("headers") or ["Criteria", "Option A", "Option B"])[:3]
-            rows = (tbl_data.get("rows") or [])[:4]
+            rows = [r[:3] for r in (tbl_data.get("rows") or []) if isinstance(r, list) and r][:4]
+            if not rows:
+                rows = [["—"] * len(headers)]
             if is_rtl:
                 headers = list(reversed(headers))
-                rows = [list(reversed(r[:3])) for r in rows]
+                rows = [list(reversed(r)) for r in rows]
             table_shape = slide.shapes.add_table(len(rows) + 1, len(headers), Inches(0.85), Inches(1.8), Inches(11.63), Inches(4.6))
             table = table_shape.table
             for c_i, h_val in enumerate(headers):
@@ -1228,6 +1274,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     ref_slide.background.fill.solid()
     ref_slide.background.fill.fore_color.rgb = bg_rgb
     add_slide_transition(ref_slide, trans, use_morph=False)
+    set_speaker_notes(ref_slide, "Thank you for your attention. Here are the verified sources and references used in this presentation.")
 
     rtb = ref_slide.shapes.add_textbox(Inches(0.85), Inches(0.6), Inches(11.63), Inches(0.8))
     rp = rtb.text_frame.paragraphs[0]
@@ -1264,6 +1311,127 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     add_entrance_animations(ref_slide, [rlist.shape_id], preset_idx=0)
     prs.save(str(out_pptx))
     return out_pptx
+
+
+# ================= الوكيل 2.5: الناقد النهائي وحلقة التصحيح =================
+def inspect_pptx_programmatically(pptx_path: Path) -> list[str]:
+    issues = []
+    try:
+        prs = Presentation(str(pptx_path))
+        for i, slide in enumerate(prs.slides, start=1):
+            all_txt = " ".join(
+                shp.text_frame.text.strip()
+                for shp in slide.shapes
+                if shp.has_text_frame and shp.text_frame.text.strip()
+            )
+            if len(all_txt) < 18:
+                issues.append(f"Slide {i} has almost no visible text ({len(all_txt)} chars).")
+            notes_txt = slide.notes_slide.notes_text_frame.text.strip() if slide.has_notes_slide else ""
+            if len(notes_txt) < 10:
+                issues.append(f"Slide {i} is missing speaker notes.")
+    except Exception as e:
+        issues.append(f"PPTX inspect error: {e}")
+    return issues
+
+
+def invalidate_slide_media(work_dir: Path, slide_zero_idx: int):
+    """حذف الصور المخزّنة مؤقتاً للشريحة المعدّلة حتى يجلب المصمم الصور الجديدة."""
+    slide_num = slide_zero_idx + 2
+    for fname in (f"fb_raw_{slide_num}.jpg", f"fb_{slide_num}.jpg", f"div_raw_{slide_num}.jpg", f"div_{slide_num}.jpg", f"chart_{slide_num}.png"):
+        p = work_dir / fname
+        if p.exists():
+            try:
+                p.unlink()
+            except Exception:
+                pass
+
+
+def agent_final_qa_loop(plan: dict, work_dir: Path, out_pptx: Path, max_rounds: int = 2) -> tuple[Path, str]:
+    qa_summary = "Approved on build"
+    for r in range(1, max_rounds + 1):
+        auto_issues = inspect_pptx_programmatically(out_pptx)
+        compact_slides = [
+            {
+                "index": i,
+                "layout": s.get("layout"),
+                "heading": s.get("heading"),
+                "cards_count": len([c for c in (s.get("cards") or []) if c.get("body")]),
+                "bullets_count": len([b for b in (s.get("bullets") or []) if str(b).strip()]),
+                "has_notes": bool(str(s.get("speaker_notes", "")).strip()),
+            }
+            for i, s in enumerate(plan.get("slides", []))
+        ]
+        critic_prompt = f"""You are the Chief Quality Gatekeeper reviewing a finished PowerPoint presentation.
+Title: {plan.get('title')} | Language: {plan.get('language')} | Style: {plan['theme']['name']}
+TikTok Caption: {plan.get('tiktok_caption')}
+Programmatic Inspection Warnings: {auto_issues or 'None'}
+Slides Overview:
+{json.dumps(compact_slides, ensure_ascii=False)}
+
+Evaluate strictly:
+1. Are any cards/bullets empty or missing speaker notes?
+2. Is the TikTok caption clean Arabic/Algerian without typos, without prices, and without mentioning other countries?
+3. Are consecutive layouts varied?
+
+Return ONLY valid JSON:
+{{
+  "approved": true or false,
+  "score": 1 to 10,
+  "feedback": "Short summary of what needs fixing (if not approved)",
+  "fix_slide_indices": [list of 0-based indices in slides that must be improved],
+  "fixed_tiktok_caption": "Improved caption if needed, else empty string"
+}}"""
+        try:
+            verdict = ask_llm_json(critic_prompt, order=("nvidia", "sambanova", "groq", "gemini"))
+        except Exception as e:
+            print(f"[QA_CRITIC_SKIP] {e}")
+            break
+
+        score = int(verdict.get("score", 8))
+        approved = bool(verdict.get("approved", False)) or score >= 8
+        qa_summary = f"جولة {r} — التقييم: {score}/10 ({'مقبول ✅' if approved else 'تعديل 🔄'})"
+        print(f"[QA_LOOP] Round {r}: approved={approved}, score={score}, feedback={verdict.get('feedback')}")
+
+        if verdict.get("fixed_tiktok_caption"):
+            plan["tiktok_caption"] = str(verdict["fixed_tiktok_caption"]).strip()
+
+        if approved:
+            break
+
+        fix_indices = [i for i in (verdict.get("fix_slide_indices") or []) if isinstance(i, int) and 0 <= i < len(plan["slides"])][:4]
+        if not fix_indices:
+            break
+
+        to_fix = [{"index": i, "slide": plan["slides"][i]} for i in fix_indices]
+        fixer_prompt = f"""You are the Senior Presentation Fixer. Fix ONLY these flagged slides based on the Chief Critic's feedback:
+Critic Feedback: {verdict.get('feedback')}
+Language: {plan.get('language')}
+Slides to fix:
+{json.dumps(to_fix, ensure_ascii=False)}
+
+Fill any empty card `body`, add missing `speaker_notes`, sharpen headings (max 5 words), and keep the exact JSON structure.
+Return ONLY valid JSON:
+{{"fixed": [{{"index": 0, "slide": {{...}}}}]}}"""
+        try:
+            fixed_res = ask_llm_json(fixer_prompt, order=("gemini", "sambanova", "groq", "nvidia"))
+            changed = False
+            for item in fixed_res.get("fixed") or []:
+                idx = item.get("index")
+                new_sl = item.get("slide")
+                if isinstance(idx, int) and 0 <= idx < len(plan["slides"]) and isinstance(new_sl, dict):
+                    new_sl["chapter_num"] = plan["slides"][idx].get("chapter_num", 1)
+                    new_sl["chapter_title"] = plan["slides"][idx].get("chapter_title", plan.get("title", ""))
+                    plan["slides"][idx] = new_sl
+                    invalidate_slide_media(work_dir, idx)
+                    changed = True
+            if changed:
+                out_pptx = agent_pptx_designer(plan, work_dir, out_pptx)
+                qa_summary = f"تم التصحيح وإعادة البناء (جولة {r}) ✅"
+        except Exception as e:
+            print(f"[QA_FIXER_ERR] {e}")
+            break
+
+    return out_pptx, qa_summary
 
 
 # ================= الوكيل 3: Video Producer (ثابت بدون Zoom + معاينة ذكية) =================
@@ -1362,7 +1530,7 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     return final_mp4
 
 
-# ================= الوكيل 4: النشر التلقائي على TikTok عبر Zernio API (Presign + PUT) =================
+# ================= الوكيل 4: النشر التلقائي على TikTok عبر Zernio API (Presign + PUT + Privacy) =================
 def get_zernio_tiktok_account_id() -> str:
     if ZERNIO_ACCOUNT_ID:
         return ZERNIO_ACCOUNT_ID
@@ -1413,24 +1581,36 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
         if "HTTP:200" not in put_res and "HTTP:201" not in put_res and "HTTP:204" not in put_res:
             return f"فشل رفع PUT: {put_res[-120:]}"
 
-        payload = {
-            "content": caption[:2000],
-            "platforms": [{"platform": "tiktok", "accountId": account_id}],
-            "mediaItems": [{"type": "video", "url": media_url}],
-        }
-        if TIKTOK_PUBLISH_MODE.lower() == "direct":
-            payload["publishNow"] = True
+        def _send_post(with_privacy: bool):
+            plat_obj = {"platform": "tiktok", "accountId": account_id}
+            if with_privacy:
+                plat_obj["platformSpecificData"] = {"privacy_level": TIKTOK_PRIVACY_LEVEL}
+            payload = {
+                "content": caption[:2000],
+                "platforms": [plat_obj],
+                "mediaItems": [{"type": "video", "url": media_url}],
+            }
+            if TIKTOK_PUBLISH_MODE.lower() == "direct":
+                payload["publishNow"] = True
+            req = urllib.request.Request(
+                f"{ZERNIO_BASE_URL}/posts",
+                data=json.dumps(payload).encode(),
+                headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=45) as res:
+                return json.loads(res.read().decode("utf-8", errors="ignore")), res.status
 
-        req = urllib.request.Request(
-            f"{ZERNIO_BASE_URL}/posts",
-            data=json.dumps(payload).encode(),
-            headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=45) as res:
-            res_body = json.loads(res.read().decode("utf-8", errors="ignore"))
-            post_status = (res_body.get("post") or {}).get("status", res.status)
-            return f"تم الإرسال إلى TikTok ({TIKTOK_PUBLISH_MODE}) — الحالة: {post_status} ✅"
+        try:
+            res_body, code = _send_post(with_privacy=True)
+        except urllib.error.HTTPError as e:
+            if e.code == 400:
+                res_body, code = _send_post(with_privacy=False)
+            else:
+                raise
+
+        post_status = (res_body.get("post") or {}).get("status", code)
+        return f"تم الإرسال إلى TikTok ({TIKTOK_PUBLISH_MODE}) — الحالة: {post_status} ✅"
     except urllib.error.HTTPError as e:
         err_txt = e.read().decode("utf-8", errors="ignore")[:200]
         return f"خطأ Zernio ({e.code}): {err_txt}"
@@ -1525,21 +1705,23 @@ def main():
     work_dir.mkdir(parents=True, exist_ok=True)
 
     pptx_path = agent_pptx_designer(plan, work_dir, work_dir / f"presentation_{stamp}.pptx")
+    pptx_path, qa_status = agent_final_qa_loop(plan, work_dir, pptx_path, max_rounds=2)
+
     mp4_path = agent_video_producer(pptx_path, plan, work_dir)
     post_status = auto_post_tiktok_zernio(mp4_path, plan.get("tiktok_caption", ""))
 
-    actual_slides = len(slides) + 2
+    actual_slides = len(plan["slides"]) + 2
     caption = (
-        f"🎬 فيديو TikTok سينمائي V5 ({plan['language']} | {plan['theme']['name']})\n"
+        f"🎬 فيديو TikTok سينمائي V6.1 ({plan['language']} | {plan['theme']['name']})\n"
         f"📌 العنوان: {plan['title']}\n"
-        f"📑 عدد الشرائح: {actual_slides}\n"
+        f"📑 عدد الشرائح: {actual_slides} | 🛡️ الناقد: {qa_status}\n"
         f"📡 حالة النشر على TikTok: {post_status}\n\n"
         f"📝 وصف النشر:\n{plan.get('tiktok_caption', '')}\n"
         f"📲 رابط واتساب للرد على الزبائن: {WHATSAPP_LINK}\n"
         f"💳 BaridiMob RIP: {BARIDIMOB_RIP}"
     )
     tg_send_file("sendVideo", "video", mp4_path, caption)
-    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت V5 + Morph ({actual_slides} شريحة) — السعر للعميل: {calculate_price_da(actual_slides)} دج")
+    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت V6.1 + Morph + Speaker Notes ({actual_slides} شريحة) — السعر للعميل: {calculate_price_da(actual_slides)} دج")
 
     log["projects"].append({
         "date": today_str(),
@@ -1548,6 +1730,7 @@ def main():
         "language": plan["language"],
         "theme": plan["theme"]["name"],
         "slides_count": actual_slides,
+        "qa_status": qa_status,
         "tiktok_status": post_status,
         "pptx": str(pptx_path),
         "video": str(mp4_path),
