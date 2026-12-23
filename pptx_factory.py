@@ -12,7 +12,7 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 from datetime import datetime, timezone
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
 
 import matplotlib
 matplotlib.use("Agg")
@@ -124,6 +124,11 @@ ANIM_PRESETS = [
 _REMBG_SESSION = None
 
 
+def log_step(msg: str):
+    ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+    print(f"[{ts}] {msg}", flush=True)
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -223,7 +228,7 @@ def tavily_search(query: str, max_results: int = 4, include_images: bool = False
     }
     req = urllib.request.Request("https://api.tavily.com/search", data=json.dumps(payload).encode(), headers=UA_HEADERS)
     try:
-        with urllib.request.urlopen(req, timeout=25) as res:
+        with urllib.request.urlopen(req, timeout=15) as res:
             data = json.loads(res.read().decode("utf-8", errors="ignore"))
         facts = [f"Summary: {data['answer']}"] if data.get("answer") else []
         refs = []
@@ -234,14 +239,14 @@ def tavily_search(query: str, max_results: int = 4, include_images: bool = False
         imgs = [u for u in (data.get("images") or []) if isinstance(u, str) and u.startswith("http")]
         return "\n".join(facts)[:2200], refs, imgs
     except Exception as e:
-        print(f"[TAVILY_WARN] {e}")
+        log_step(f"[TAVILY_WARN] {e}")
         return "Web search unavailable.", [], []
 
 
 def download_valid_image(url: str, out_path: Path, min_w: int = 640) -> Path | None:
     try:
         req = urllib.request.Request(url, headers={"User-Agent": UA_HEADERS["User-Agent"]})
-        with urllib.request.urlopen(req, timeout=18) as res:
+        with urllib.request.urlopen(req, timeout=12) as res:
             raw = res.read()
         im = Image.open(io.BytesIO(raw)).convert("RGB")
         if im.width < min_w or im.height < 360:
@@ -277,38 +282,46 @@ def make_fullbleed_bg(src_img: Path, out_path: Path, dark_rgb: tuple, direction:
     return out_path
 
 
-def make_cutout_png(src_img: Path, out_path: Path) -> Path | None:
-    """قص العنصر البطل والتحقق برمجياً أنه ليس دائرة بيضاء فارغة أو قصاً فاشلاً."""
+def _cutout_worker(src_img: Path, out_path: Path) -> Path | None:
     global _REMBG_SESSION
+    from rembg import remove, new_session
+    if _REMBG_SESSION is None:
+        _REMBG_SESSION = new_session("u2netp")
+    raw = src_img.read_bytes()
+    cut = remove(raw, session=_REMBG_SESSION)
+    im = Image.open(io.BytesIO(cut)).convert("RGBA")
+    bbox = im.getbbox()
+    if not bbox:
+        return None
+    im = im.crop(bbox)
+    if im.width < 140 or im.height < 140:
+        return None
+
+    sample = im.resize((64, 64), Image.Resampling.BILINEAR)
+    pixels = list(sample.getdata())
+    opaque = [(r, g, b) for r, g, b, a in pixels if a > 80]
+    if len(opaque) < 250:
+        return None
+    white_ratio = sum(1 for r, g, b in opaque if r > 225 and g > 225 and b > 225) / len(opaque)
+    if white_ratio > 0.65:
+        log_step(f"[REMBG_REJECT] Too bright/white blob (white_ratio={white_ratio:.2f})")
+        return None
+
+    im.save(out_path, format="PNG")
+    return out_path
+
+
+def make_cutout_png(src_img: Path, out_path: Path, timeout_sec: int = 45) -> Path | None:
+    """قص العنصر البطل بمهلة زمنية صارمة حتى لا يعلق عند تحميل نموذج rembg."""
     try:
-        from rembg import remove, new_session
-        if _REMBG_SESSION is None:
-            _REMBG_SESSION = new_session("u2netp")
-        raw = src_img.read_bytes()
-        cut = remove(raw, session=_REMBG_SESSION)
-        im = Image.open(io.BytesIO(cut)).convert("RGBA")
-        bbox = im.getbbox()
-        if not bbox:
-            return None
-        im = im.crop(bbox)
-        if im.width < 140 or im.height < 140:
-            return None
-
-        # فحص جودة البكسلات: رفض الكتل البيضاء الباهتة أو الصور غير المقصوصة
-        sample = im.resize((64, 64), Image.Resampling.BILINEAR)
-        pixels = list(sample.getdata())
-        opaque = [(r, g, b) for r, g, b, a in pixels if a > 80]
-        if len(opaque) < 250:
-            return None
-        white_ratio = sum(1 for r, g, b in opaque if r > 225 and g > 225 and b > 225) / len(opaque)
-        if white_ratio > 0.65:
-            print(f"[REMBG_REJECT] Too bright/white blob (white_ratio={white_ratio:.2f})")
-            return None
-
-        im.save(out_path, format="PNG")
-        return out_path
+        with ThreadPoolExecutor(max_workers=1) as ex:
+            fut = ex.submit(_cutout_worker, src_img, out_path)
+            return fut.result(timeout=timeout_sec)
+    except FuturesTimeoutError:
+        log_step(f"[REMBG_TIMEOUT] Skipped cutout after {timeout_sec}s")
+        return None
     except Exception as e:
-        print(f"[REMBG_WARN] {e}")
+        log_step(f"[REMBG_WARN] {e}")
         return None
 
 
@@ -317,7 +330,7 @@ def fetch_or_generate_photo(query: str, theme: dict, out_path: Path, prefer_real
         return out_path
     if prefer_real and TAVILY_API_KEY and query:
         _, _, imgs = tavily_search(f"{query} cinematic high resolution photography", max_results=3, include_images=True)
-        for u in imgs[:5]:
+        for u in imgs[:4]:
             got = download_valid_image(u, out_path)
             if got:
                 return got
@@ -347,20 +360,24 @@ def prefetch_all_media_parallel(plan: dict, work_dir: Path):
         else:
             fetch_or_generate_photo(q, theme, path, prefer_real=True)
 
+    log_step(f"[MEDIA] Prefetching {len(tasks)} media assets in parallel...")
     with ThreadPoolExecutor(max_workers=5) as ex:
         futs = [ex.submit(_run, t) for t in tasks]
-        for f in as_completed(futs):
-            try:
-                f.result()
-            except Exception as e:
-                print(f"[PREFETCH_WARN] {e}")
+        try:
+            for f in as_completed(futs, timeout=85):
+                try:
+                    f.result(timeout=5)
+                except Exception as e:
+                    log_step(f"[PREFETCH_WARN] {e}")
+        except FuturesTimeoutError:
+            log_step("[PREFETCH_TIMEOUT] Continuing with downloaded media assets.")
 
 
-# ================= محرك مجلس النماذج (6 مزوّدين) =================
+# ================= محرك مجلس النماذج (6 مزوّدين بمهل سريعة) =================
 def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_patterns: tuple) -> str:
     try:
         req = urllib.request.Request(models_url, headers={"Authorization": f"Bearer {api_key}", "User-Agent": UA_HEADERS["User-Agent"]})
-        with urllib.request.urlopen(req, timeout=15) as res:
+        with urllib.request.urlopen(req, timeout=10) as res:
             data = json.loads(res.read().decode("utf-8", errors="ignore"))
         models = [m["id"] for m in data.get("data", []) if m.get("id") and not re.search(r"whisper|tts|guard|embed|moderation|audio|vision|rerank|reward|parse|cosmos", m["id"], re.I)]
         for pattern in preferred_patterns:
@@ -374,7 +391,7 @@ def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_pa
     return fallback
 
 
-def call_openai_json(url: str, api_key: str, model: str, prompt: str, extra_headers=None, timeout: int = 75) -> dict:
+def call_openai_json(url: str, api_key: str, model: str, prompt: str, extra_headers=None, timeout: int = 35) -> dict:
     headers = dict(UA_HEADERS)
     headers["Authorization"] = f"Bearer {api_key}"
     if extra_headers:
@@ -390,7 +407,7 @@ def call_gemini_json(prompt: str) -> dict:
     model_name = "models/gemini-2.5-flash"
     try:
         list_req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", headers={"User-Agent": UA_HEADERS["User-Agent"]})
-        with urllib.request.urlopen(list_req, timeout=20) as r:
+        with urllib.request.urlopen(list_req, timeout=10) as r:
             models = json.loads(r.read().decode()).get("models", [])
         model_name = next((m["name"] for m in models if "generateContent" in (m.get("supportedGenerationMethods") or []) and re.search(r"flash", m.get("name", ""), re.I) and not re.search(r"tts|image|audio|embedding|live", m.get("name", ""), re.I)), model_name)
     except Exception:
@@ -398,7 +415,7 @@ def call_gemini_json(prompt: str) -> dict:
     url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={GEMINI_API_KEY}"
     payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}}
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=UA_HEADERS)
-    with urllib.request.urlopen(req, timeout=90) as res:
+    with urllib.request.urlopen(req, timeout=40) as res:
         data = json.loads(res.read().decode("utf-8", errors="ignore"))
     return parse_json_safe(data["candidates"][0]["content"]["parts"][0]["text"])
 
@@ -424,8 +441,8 @@ def ask_llm_json(prompt: str, order: tuple = ("gemini", "sambanova", "groq", "nv
                 return call_openai_json(f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions", CF_API_TOKEN, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", prompt)
         except Exception as e:
             errors.append(f"{provider}: {e}")
-            print(f"[LLM_FALLBACK] {provider} failed: {e}")
-            time.sleep(1)
+            log_step(f"[LLM_FALLBACK] {provider} failed: {e}")
+            time.sleep(0.5)
     raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
 
 
@@ -447,7 +464,7 @@ def generate_cf_image(prompt: str, theme: dict, out_path: Path, isolated_object:
         url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/{model}"
         req = urllib.request.Request(url, data=json.dumps({"prompt": full_prompt[:420]}).encode(), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=60) as res:
+            with urllib.request.urlopen(req, timeout=35) as res:
                 raw = res.read()
                 ctype = (res.headers.get("Content-Type") or "").lower()
             if "application/json" in ctype or raw.lstrip().startswith(b"{"):
@@ -460,7 +477,7 @@ def generate_cf_image(prompt: str, theme: dict, out_path: Path, isolated_object:
             out_path.write_bytes(img_bytes)
             return out_path
         except Exception as e:
-            print(f"[CF_IMG_ERR] {model}: {e}")
+            log_step(f"[CF_IMG_ERR] {model}: {e}")
     return None
 
 
@@ -548,7 +565,7 @@ def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path 
         plt.close(fig)
         return out_path
     except Exception as e:
-        print(f"[CHART_ERR] {e}")
+        log_step(f"[CHART_ERR] {e}")
         return None
 
 
@@ -636,7 +653,7 @@ Generate exactly {num_chapters} distinct chapters."""
     return blueprint
 
 
-# ================= الوكيل 1.5: Chapter Writer (مع Speaker Notes وفلتر المحتوى) =================
+# ================= الوكيل 1.5: Chapter Writer =================
 def generate_all_slides_by_chapter(blueprint: dict, pages: int) -> tuple[list[dict], list[str]]:
     lang = blueprint["language"]
     topic = blueprint["trend_brief"]["chosen_topic"]
@@ -652,6 +669,7 @@ def generate_all_slides_by_chapter(blueprint: dict, pages: int) -> tuple[list[di
     for idx, ch in enumerate(chapters):
         ch_count = base_per_ch + (1 if idx < rem else 0)
         ch_title = ch.get("chapter_title", f"Section {idx+1}")
+        log_step(f"[CHAPTER {idx+1}/{len(chapters)}] Researching & writing {ch_count} slides: {ch_title}")
         facts, refs, _ = tavily_search(ch.get("search_query") or f"{topic} {ch_title} 2025 2026", max_results=3)
         for r in refs:
             if r not in all_refs:
@@ -720,7 +738,7 @@ Return strictly valid JSON:
     return all_slides, all_refs[:6]
 
 
-# ================= الوكيل 2: Multi-Style V6.2 PPTX Designer =================
+# ================= الوكيل 2: Multi-Style V6.3 PPTX Designer =================
 def add_slide_transition(slide, transition_name: str, use_morph: bool = False):
     if use_morph:
         p14_ns = "http://schemas.microsoft.com/office/powerpoint/2010/main"
@@ -865,11 +883,11 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     trans = random.choice(TRANSITIONS)
     total_slides = len(plan.get("slides", [])) + 2
 
-    # استخدام العنصر المقصوص فقط إذا نجح فحص الجودة (بدون دائرة بيضاء)
     hero_raw = work_dir / "hero_raw.png"
     hero_cutout = work_dir / "hero_cutout.png"
     if not hero_cutout.exists() and hero_raw.exists():
-        make_cutout_png(hero_raw, hero_cutout)
+        log_step("[DESIGN] Running cutout quality check on 3D hero...")
+        make_cutout_png(hero_raw, hero_cutout, timeout_sec=45)
     hero_asset = hero_cutout if hero_cutout.exists() else None
 
     # ================= 1) الغلاف =================
@@ -1438,15 +1456,15 @@ Return ONLY valid JSON:
   "fixed_tiktok_caption": "Improved caption if needed, else empty string"
 }}"""
         try:
-            verdict = ask_llm_json(critic_prompt, order=("nvidia", "sambanova", "groq", "gemini"))
+            verdict = ask_llm_json(critic_prompt, order=("groq", "sambanova", "nvidia", "gemini"))
         except Exception as e:
-            print(f"[QA_CRITIC_SKIP] {e}")
+            log_step(f"[QA_CRITIC_SKIP] {e}")
             break
 
         score = int(verdict.get("score", 8))
         approved = (bool(verdict.get("approved", False)) or score >= 8) and not auto_issues
         qa_summary = f"جولة {r} — التقييم: {score}/10 ({'مقبول ✅' if approved else 'تعديل 🔄'})"
-        print(f"[QA_LOOP] Round {r}: approved={approved}, score={score}, auto_issues={auto_issues}")
+        log_step(f"[QA_LOOP] Round {r}: approved={approved}, score={score}, auto_issues={auto_issues}")
 
         if verdict.get("fixed_tiktok_caption"):
             plan["tiktok_caption"] = str(verdict["fixed_tiktok_caption"]).strip()
@@ -1471,7 +1489,7 @@ Fill any empty card `body`, ensure `chart` slides have 3 analytical `bullets`, a
 Return ONLY valid JSON:
 {{"fixed": [{{"index": 0, "slide": {{...}}}}]}}"""
         try:
-            fixed_res = ask_llm_json(fixer_prompt, order=("gemini", "sambanova", "groq", "nvidia"))
+            fixed_res = ask_llm_json(fixer_prompt, order=("gemini", "groq", "sambanova", "nvidia"))
             changed = False
             for item in fixed_res.get("fixed") or []:
                 idx = item.get("index")
@@ -1486,18 +1504,17 @@ Return ONLY valid JSON:
                 out_pptx = agent_pptx_designer(plan, work_dir, out_pptx)
                 qa_summary = f"تم التصحيح وإعادة البناء (جولة {r}) ✅"
         except Exception as e:
-            print(f"[QA_FIXER_ERR] {e}")
+            log_step(f"[QA_FIXER_ERR] {e}")
             break
 
     return out_pptx, qa_summary
 
 
-# ================= الوكيل 3: Video Producer (إطار TikTok متكامل بخطّاف و CTA) =================
+# ================= الوكيل 3: Video Producer (بمهل زمنية صارمة + إطار TikTok متكامل) =================
 def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_frames: int, deck_slides_count: int, theme: dict, out_path: Path):
     canvas = Image.new("RGB", (1080, 1920), theme["bg"])
     draw = ImageDraw.Draw(canvas)
 
-    # خلفية متدرجة ناعمة بدل اللون المصمت
     bg_r, bg_g, bg_b = theme["bg"]
     cd_r, cd_g, cd_b = theme["card"]
     for y in range(0, 1920, 4):
@@ -1514,7 +1531,6 @@ def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_frames: int
 
     y_slide = (1920 - target_h) // 2 + 20
 
-    # 1) خطّاف علوي واضح (Hook)
     f_hook = load_pil_font(52, bold=True)
     f_sub = load_pil_font(30, bold=False)
     hook_txt = shape_for_display("تصميم عرض PowerPoint احترافي")
@@ -1523,7 +1539,6 @@ def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_frames: int
     draw.rounded_rectangle([240, 350, 840, 412], radius=31, fill=theme["card"], outline=theme["accent"], width=2)
     draw.text((540, 381), sub_txt, font=f_sub, fill=theme["accent"], anchor="mm")
 
-    # 2) شريط التقدم + الشريحة المؤطرة في المنتصف
     bar_w = int(1020 * ((slide_idx + 1) / max(1, total_frames)))
     draw.rounded_rectangle([30, y_slide - 34, 1050, y_slide - 24], radius=5, fill=theme["line"])
     draw.rounded_rectangle([30, y_slide - 34, 30 + bar_w, y_slide - 24], radius=5, fill=theme["accent"])
@@ -1531,7 +1546,6 @@ def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_frames: int
     draw.rounded_rectangle([24, y_slide - 6, 1056, y_slide + target_h + 6], radius=20, fill=theme["accent"])
     canvas.paste(sl_img, (30, y_slide))
 
-    # 3) دعوة للتواصل أسفل الشريحة (CTA) بعيداً عن أزرار تيك توك السفلية
     cta_y = y_slide + target_h + 105
     f_cta = load_pil_font(34, bold=True)
     cta_txt = shape_for_display("للطلب أو التفاصيل تواصلوا معنا في الخاص")
@@ -1556,14 +1570,16 @@ def fetch_auto_music(query: str, work_dir: Path) -> Path | None:
         if fallback_mp3.exists() and fallback_mp3.stat().st_size > 1000:
             return fallback_mp3
     except Exception as e:
-        print(f"[FALLBACK_MUSIC_WARN] {e}")
+        log_step(f"[FALLBACK_MUSIC_WARN] {e}")
     return None
 
 
 def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     pdf_path = work_dir / f"{pptx_path.stem}.pdf"
-    subprocess.run(["libreoffice", "--headless", "--convert-to", "pdf", "--outdir", str(work_dir), str(pptx_path)], check=True)
-    subprocess.run(["pdftoppm", "-png", "-r", "160", str(pdf_path), str(work_dir / "slide")], check=True)
+    log_step("[VIDEO] Converting PPTX to PDF via LibreOffice...")
+    subprocess.run(["libreoffice", "--headless", "--convert-to", "pdf", "--outdir", str(work_dir), str(pptx_path)], check=True, timeout=90)
+    log_step("[VIDEO] Rendering PDF slides to PNG...")
+    subprocess.run(["pdftoppm", "-png", "-r", "160", str(pdf_path), str(work_dir / "slide")], check=True, timeout=60)
     imgs = sorted(work_dir.glob("slide-*.png"))
     if not imgs:
         raise RuntimeError("No slide images generated.")
@@ -1577,13 +1593,15 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     dur = 1.9
     trans = 0.35
     clips = []
+    log_step(f"[VIDEO] Encoding {len(imgs)} TikTok slide clips...")
     for i, img in enumerate(imgs):
         tk_frame = work_dir / f"tk_{i:02d}.jpg"
         compose_tiktok_frame(img, i, len(imgs), deck_slides_count, plan["theme"], tk_frame)
         clip = work_dir / f"clip_{i:02d}.mp4"
         subprocess.run(
-            ["ffmpeg", "-y", "-loop", "1", "-i", str(tk_frame), "-vf", "scale=1080:1920,fps=30,format=yuv420p", "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)],
+            ["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(tk_frame), "-vf", "scale=1080:1920,fps=30,format=yuv420p", "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)],
             check=True,
+            timeout=45,
         )
         clips.append(clip)
 
@@ -1591,7 +1609,8 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     if len(clips) == 1:
         clips[0].replace(raw_mp4)
     else:
-        cmd = ["ffmpeg", "-y"]
+        log_step("[VIDEO] Applying xfade transitions...")
+        cmd = ["ffmpeg", "-y", "-loglevel", "error"]
         for c in clips:
             cmd += ["-i", str(c)]
         filter_parts = []
@@ -1603,15 +1622,17 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
             filter_parts.append(f"{prev}[{i}:v]xfade=transition={xf}:duration={trans}:offset={offset}{out_lbl}")
             prev = out_lbl
         cmd += ["-filter_complex", ";".join(filter_parts), "-map", prev, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_mp4)]
-        subprocess.run(cmd, check=True)
+        subprocess.run(cmd, check=True, timeout=90)
 
     final_mp4 = work_dir / f"{pptx_path.stem}_tiktok.mp4"
     music_query = plan.get("trend_brief", {}).get("music_query", "lofi chill beat")
     track = fetch_auto_music(music_query, work_dir)
     if track and track.exists():
+        log_step("[VIDEO] Muxing background audio...")
         subprocess.run(
-            ["ffmpeg", "-y", "-i", str(raw_mp4), "-i", str(track), "-filter_complex", "[1:a]volume=0.45[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-shortest", str(final_mp4)],
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw_mp4), "-i", str(track), "-filter_complex", "[1:a]volume=0.45[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-shortest", str(final_mp4)],
             check=True,
+            timeout=60,
         )
     else:
         raw_mp4.rename(final_mp4)
@@ -1624,7 +1645,7 @@ def get_zernio_tiktok_account_id() -> str:
         return ZERNIO_ACCOUNT_ID
     try:
         req = urllib.request.Request(f"{ZERNIO_BASE_URL}/accounts", headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=25) as res:
+        with urllib.request.urlopen(req, timeout=20) as res:
             data = json.loads(res.read().decode("utf-8", errors="ignore"))
         accounts = data if isinstance(data, list) else (data.get("accounts") or data.get("data") or [])
         for acc in accounts:
@@ -1634,7 +1655,7 @@ def get_zernio_tiktok_account_id() -> str:
                 if acc_id:
                     return acc_id
     except Exception as e:
-        print(f"[ZERNIO_ACC_ERR] {e}")
+        log_step(f"[ZERNIO_ACC_ERR] {e}")
     return ""
 
 
@@ -1645,6 +1666,7 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
     if not account_id:
         return "لم يتم العثور على حساب TikTok مرتبط في Zernio"
     try:
+        log_step("[ZERNIO] Requesting presigned upload URL...")
         presign_payload = json.dumps({"filename": mp4_path.name, "contentType": "video/mp4"}).encode()
         req_pre = urllib.request.Request(
             f"{ZERNIO_BASE_URL}/media/presign",
@@ -1652,7 +1674,7 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
             headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
             method="POST",
         )
-        with urllib.request.urlopen(req_pre, timeout=30) as res:
+        with urllib.request.urlopen(req_pre, timeout=25) as res:
             pre_data = json.loads(res.read().decode("utf-8", errors="ignore"))
 
         upload_url = pre_data.get("uploadUrl") or pre_data.get("presignedUrl") or (pre_data.get("data") or {}).get("uploadUrl")
@@ -1661,10 +1683,11 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
         if not upload_url or not media_url:
             return f"فشل Presign: {str(pre_data)[:180]}"
 
+        log_step("[ZERNIO] Uploading MP4 via PUT...")
         put_res = subprocess.check_output(
-            ["curl", "-sSL", "-w", "\nHTTP:%{http_code}", "-X", "PUT", "-H", "Content-Type: video/mp4", "--data-binary", f"@{mp4_path}", upload_url],
+            ["curl", "-sSL", "--connect-timeout", "15", "--max-time", "60", "-w", "\nHTTP:%{http_code}", "-X", "PUT", "-H", "Content-Type: video/mp4", "--data-binary", f"@{mp4_path}", upload_url],
             text=True,
-            timeout=90,
+            timeout=70,
         )
         if "HTTP:200" not in put_res and "HTTP:201" not in put_res and "HTTP:204" not in put_res:
             return f"فشل رفع PUT: {put_res[-120:]}"
@@ -1686,13 +1709,15 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
                 headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=45) as res:
+            with urllib.request.urlopen(req, timeout=35) as res:
                 return json.loads(res.read().decode("utf-8", errors="ignore")), res.status
 
+        log_step("[ZERNIO] Publishing post to TikTok...")
         try:
             res_body, code = _send_post(with_privacy=True)
         except urllib.error.HTTPError as e:
             if e.code == 400:
+                log_step("[ZERNIO] Retrying without platformSpecificData...")
                 res_body, code = _send_post(with_privacy=False)
             else:
                 raise
@@ -1709,7 +1734,7 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
 # ================= تيليغرام والطلبات والتقرير =================
 def tg_send_text(text: str):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        print(text)
+        log_step(text)
         return
     url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
     req = urllib.request.Request(url, data=json.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": text[:3900]}).encode(), headers={"Content-Type": "application/json"})
@@ -1719,10 +1744,14 @@ def tg_send_text(text: str):
 def tg_send_file(endpoint: str, field: str, filepath: Path, caption: str):
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
         return
-    subprocess.run(
-        ["curl", "-s", "-X", "POST", f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{endpoint}", "-F", f"chat_id={TELEGRAM_CHAT_ID}", "-F", f"{field}=@{filepath}", "-F", f"caption={caption[:950]}"],
-        check=False,
-    )
+    try:
+        subprocess.run(
+            ["curl", "-s", "--connect-timeout", "15", "--max-time", "60", "-X", "POST", f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{endpoint}", "-F", f"chat_id={TELEGRAM_CHAT_ID}", "-F", f"{field}=@{filepath}", "-F", f"caption={caption[:950]}"],
+            check=False,
+            timeout=70,
+        )
+    except Exception as e:
+        log_step(f"[TG_SEND_WARN] {endpoint}: {e}")
 
 
 def handle_add_order(client: str, topic: str, pages: int, paid: bool):
@@ -1782,25 +1811,39 @@ def main():
     used_topics = [p.get("title", "") for p in projects]
     last_style = projects[-1].get("theme", "") if projects else ""
 
+    log_step("[1/6] Trend Scout starting...")
     trend_brief = agent_trend_scout(args.topic.strip(), args.lang.strip(), used_topics)
+    log_step(f"[1/6] Topic: {trend_brief.get('chosen_topic')} ({trend_brief.get('language')})")
+
+    log_step("[2/6] Art Director & Chapter Writer starting...")
     plan = agent_art_director(trend_brief, args.pages, last_style_name=last_style)
     slides, refs = generate_all_slides_by_chapter(plan, args.pages)
     plan["slides"] = slides
     plan["references"] = refs
+    log_step(f"[2/6] Planned {len(slides) + 2} slides | Style: {plan['theme']['name']}")
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
     work_dir = OUTPUT_ROOT / f"run_{stamp}"
     work_dir.mkdir(parents=True, exist_ok=True)
 
+    log_step("[3/6] Designing PPTX (V6.3)...")
     pptx_path = agent_pptx_designer(plan, work_dir, work_dir / f"presentation_{stamp}.pptx")
-    pptx_path, qa_status = agent_final_qa_loop(plan, work_dir, pptx_path, max_rounds=2)
 
+    log_step("[4/6] Final QA Critic Loop...")
+    pptx_path, qa_status = agent_final_qa_loop(plan, work_dir, pptx_path, max_rounds=2)
+    log_step(f"[4/6] QA Result: {qa_status}")
+
+    log_step("[5/6] Producing TikTok Video...")
     mp4_path = agent_video_producer(pptx_path, plan, work_dir)
+    log_step(f"[5/6] Video ready: {mp4_path.name}")
+
+    log_step("[6/6] Publishing to TikTok & sending to Telegram...")
     post_status = auto_post_tiktok_zernio(mp4_path, plan.get("tiktok_caption", ""))
+    log_step(f"[6/6] TikTok status: {post_status}")
 
     actual_slides = len(plan["slides"]) + 2
     caption = (
-        f"🎬 فيديو TikTok سينمائي V6.2 ({plan['language']} | {plan['theme']['name']})\n"
+        f"🎬 فيديو TikTok سينمائي V6.3 ({plan['language']} | {plan['theme']['name']})\n"
         f"📌 العنوان: {plan['title']}\n"
         f"📑 عدد الشرائح: {actual_slides} | 🛡️ الناقد: {qa_status}\n"
         f"📡 حالة النشر على TikTok: {post_status}\n\n"
@@ -1809,7 +1852,7 @@ def main():
         f"💳 BaridiMob RIP: {BARIDIMOB_RIP}"
     )
     tg_send_file("sendVideo", "video", mp4_path, caption)
-    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت V6.2 + Morph + Speaker Notes ({actual_slides} شريحة) — السعر للعميل: {calculate_price_da(actual_slides)} دج")
+    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت V6.3 + Morph + Speaker Notes ({actual_slides} شريحة) — السعر للعميل: {calculate_price_da(actual_slides)} دج")
 
     log["projects"].append({
         "date": today_str(),
@@ -1824,6 +1867,7 @@ def main():
         "video": str(mp4_path),
     })
     save_log(log)
+    log_step("[DONE] Factory run completed successfully.")
 
 
 if __name__ == "__main__":
