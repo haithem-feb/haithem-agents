@@ -31,7 +31,7 @@ on:
         required: false
         default: "false"
       template:
-        description: "Optional template filename inside assets/templates_30 (or 'creative', empty = auto)"
+        description: "Optional template filename inside assets (or 'creative', empty = auto)"
         required: false
         default: ""
       order_id:
@@ -70,12 +70,12 @@ jobs:
 
       - name: Verify Template Library
         run: |
-          ls -la assets/templates_30 || true
+          ls -la assets || true
 
       - name: Run PPTX & TikTok Factory
         env:
           PYTHONUNBUFFERED: "1"
-          PPTX_TEMPLATES_DIR: "assets/templates_30"
+          PPTX_TEMPLATES_DIR: "assets"
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
