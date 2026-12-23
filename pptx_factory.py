@@ -2,6 +2,7 @@ import os
 import re
 import json
 import math
+import time
 import base64
 import random
 import argparse
@@ -32,6 +33,9 @@ TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+SAMBANOVA_API_KEY = os.getenv("SAMBANOVA_API_KEY", "").strip()
+NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "").strip()
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 CF_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 CF_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
@@ -46,6 +50,11 @@ BARIDIMOB_RIP = "00799999002910315844"
 OUTPUT_ROOT = Path("pptx_studio")
 LOG_FILE = OUTPUT_ROOT / "studio_log.json"
 MUSIC_DIR = Path("assets/music")
+
+UA_HEADERS = {
+    "Content-Type": "application/json",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+}
 
 DESIGN_PLAYBOOK = """GRAPHIC DESIGN PLAYBOOK (STRICT):
 1. Visual Hierarchy: Every slide must have ONE clear focal point (a big KPI, a clean chart, a bold quote, or a framed visual). Never compete for attention.
@@ -178,7 +187,7 @@ def tavily_search(query: str, max_results: int = 4) -> tuple[str, list[str]]:
     req = urllib.request.Request(
         "https://api.tavily.com/search",
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+        headers=UA_HEADERS,
     )
     try:
         with urllib.request.urlopen(req, timeout=25) as res:
@@ -195,85 +204,114 @@ def tavily_search(query: str, max_results: int = 4) -> tuple[str, list[str]]:
         return "Web search unavailable.", []
 
 
-# ================= استدعاء النماذج والصور =================
-def ask_llm_json(prompt: str) -> dict:
-    ua = {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+# ================= محرك مجلس النماذج (6 مزوّدين) =================
+def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_patterns: tuple) -> str:
+    try:
+        req = urllib.request.Request(
+            models_url,
+            headers={"Authorization": f"Bearer {api_key}", "User-Agent": UA_HEADERS["User-Agent"]},
+        )
+        with urllib.request.urlopen(req, timeout=15) as res:
+            data = json.loads(res.read().decode("utf-8", errors="ignore"))
+        models = [
+            m["id"]
+            for m in data.get("data", [])
+            if m.get("id")
+            and not re.search(r"whisper|tts|guard|embed|moderation|audio|vision|rerank|reward|parse|cosmos", m["id"], re.I)
+        ]
+        for pattern in preferred_patterns:
+            for m in models:
+                if re.search(pattern, m, re.I):
+                    return m
+        if models:
+            return models[0]
+    except Exception:
+        pass
+    return fallback
+
+
+def call_openai_json(url: str, api_key: str, model: str, prompt: str, extra_headers=None, timeout: int = 75) -> dict:
+    headers = dict(UA_HEADERS)
+    headers["Authorization"] = f"Bearer {api_key}"
+    if extra_headers:
+        headers.update(extra_headers)
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}],
+        "temperature": 0.65,
+    }
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        content = json.loads(res.read().decode("utf-8", errors="ignore"))["choices"][0]["message"]["content"]
+    return parse_json_safe(content)
+
+
+def call_gemini_json(prompt: str) -> dict:
+    model_name = "models/gemini-2.5-flash"
+    try:
+        list_req = urllib.request.Request(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}",
+            headers={"User-Agent": UA_HEADERS["User-Agent"]},
+        )
+        with urllib.request.urlopen(list_req, timeout=20) as r:
+            models = json.loads(r.read().decode()).get("models", [])
+        model_name = next(
+            (
+                m["name"] for m in models
+                if "generateContent" in (m.get("supportedGenerationMethods") or [])
+                and re.search(r"flash", m.get("name", ""), re.I)
+                and not re.search(r"tts|image|audio|embedding|live", m.get("name", ""), re.I)
+            ),
+            model_name,
+        )
+    except Exception:
+        pass
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={GEMINI_API_KEY}"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
+    }
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=UA_HEADERS)
+    with urllib.request.urlopen(req, timeout=90) as res:
+        data = json.loads(res.read().decode("utf-8", errors="ignore"))
+    return parse_json_safe(data["candidates"][0]["content"]["parts"][0]["text"])
+
+
+def ask_llm_json(prompt: str, order: tuple = ("gemini", "sambanova", "groq", "nvidia", "openrouter", "cloudflare")) -> dict:
     errors = []
-
-    if GEMINI_API_KEY:
-        model_name = "models/gemini-2.5-flash"
+    for provider in order:
         try:
-            list_req = urllib.request.Request(
-                f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}",
-                headers={"User-Agent": ua["User-Agent"]},
-            )
-            with urllib.request.urlopen(list_req, timeout=25) as r:
-                models = json.loads(r.read().decode()).get("models", [])
-            model_name = next(
-                (
-                    m["name"] for m in models
-                    if "generateContent" in (m.get("supportedGenerationMethods") or [])
-                    and re.search(r"flash", m.get("name", ""), re.I)
-                    and not re.search(r"tts|image|audio|embedding|live", m.get("name", ""), re.I)
-                ),
-                model_name,
-            )
-        except Exception:
-            pass
-
-        for attempt in range(2):
-            try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={GEMINI_API_KEY}"
-                payload = {
-                    "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
-                }
-                req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=ua)
-                with urllib.request.urlopen(req, timeout=90) as res:
-                    data = json.loads(res.read().decode())
-                return parse_json_safe(data["candidates"][0]["content"]["parts"][0]["text"])
-            except Exception as e:
-                errors.append(f"GEMINI#{attempt+1}: {e}")
-                print(f"[GEMINI_FALLBACK] {e}")
-
-    if GROQ_API_KEY:
-        groq_model = "llama-3.3-70b-versatile"
-        try:
-            g_req = urllib.request.Request(
-                "https://api.groq.com/openai/v1/models",
-                headers={"Authorization": f"Bearer {GROQ_API_KEY}", "User-Agent": ua["User-Agent"]},
-            )
-            with urllib.request.urlopen(g_req, timeout=20) as r:
-                g_ids = [m.get("id", "") for m in json.loads(r.read().decode()).get("data", []) if m.get("id")]
-            picked = next((m for m in g_ids if re.search(r"llama-3\.3|llama-4|qwen", m, re.I) and not re.search(r"guard|whisper|tts", m, re.I)), None)
-            if picked:
-                groq_model = picked
-        except Exception:
-            pass
-        try:
-            req = urllib.request.Request(
-                "https://api.groq.com/openai/v1/chat/completions",
-                data=json.dumps({"model": groq_model, "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}], "temperature": 0.7}).encode(),
-                headers=dict(ua, Authorization=f"Bearer {GROQ_API_KEY}"),
-            )
-            with urllib.request.urlopen(req, timeout=75) as res:
-                return parse_json_safe(json.loads(res.read().decode())["choices"][0]["message"]["content"])
+            if provider == "gemini" and GEMINI_API_KEY:
+                return call_gemini_json(prompt)
+            if provider == "sambanova" and SAMBANOVA_API_KEY:
+                m = pick_openai_model("https://api.sambanova.ai/v1/models", SAMBANOVA_API_KEY, "Meta-Llama-3.3-70B-Instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
+                return call_openai_json("https://api.sambanova.ai/v1/chat/completions", SAMBANOVA_API_KEY, m, prompt)
+            if provider == "groq" and GROQ_API_KEY:
+                m = pick_openai_model("https://api.groq.com/openai/v1/models", GROQ_API_KEY, "llama-3.3-70b-versatile", (r"llama-4", r"qwen", r"llama-3\.3", r"deepseek"))
+                return call_openai_json("https://api.groq.com/openai/v1/chat/completions", GROQ_API_KEY, m, prompt)
+            if provider == "nvidia" and NVIDIA_API_KEY:
+                m = pick_openai_model("https://integrate.api.nvidia.com/v1/models", NVIDIA_API_KEY, "meta/llama-3.3-70b-instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
+                return call_openai_json("https://integrate.api.nvidia.com/v1/chat/completions", NVIDIA_API_KEY, m, prompt)
+            if provider == "openrouter" and OPENROUTER_API_KEY:
+                return call_openai_json(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    OPENROUTER_API_KEY,
+                    "openrouter/free",
+                    prompt,
+                    {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem PPTX Factory"},
+                )
+            if provider == "cloudflare" and CF_API_TOKEN and CF_ACCOUNT_ID:
+                return call_openai_json(
+                    f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions",
+                    CF_API_TOKEN,
+                    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+                    prompt,
+                )
         except Exception as e:
-            errors.append(f"GROQ: {e}")
-            print(f"[GROQ_FALLBACK] {e}")
-
-    if CF_API_TOKEN and CF_ACCOUNT_ID:
-        try:
-            req = urllib.request.Request(
-                f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions",
-                data=json.dumps({"model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast", "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}], "temperature": 0.7}).encode(),
-                headers=dict(ua, Authorization=f"Bearer {CF_API_TOKEN}"),
-            )
-            with urllib.request.urlopen(req, timeout=75) as res:
-                return parse_json_safe(json.loads(res.read().decode())["choices"][0]["message"]["content"])
-        except Exception as e:
-            errors.append(f"CF_AI: {e}")
-
+            errors.append(f"{provider}: {e}")
+            print(f"[LLM_FALLBACK] {provider} failed: {e}")
+            time.sleep(1)
     raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
 
 
@@ -438,10 +476,46 @@ Return strictly valid JSON:
   ]
 }}
 Generate exactly {content_slides_count} content slides. NEVER repeat the same layout twice in a row. Mix modern layouts including bento_grid, kpi_cards, chart, image_split, big_quote, comparison_table, and timeline."""
-    plan = ask_llm_json(prompt)
+    plan = ask_llm_json(prompt, order=("gemini", "sambanova", "groq", "nvidia", "openrouter", "cloudflare"))
     plan["theme"] = theme
     plan["references"] = refs
     plan["trend_brief"] = trend_brief
+    return plan
+
+
+# ================= الوكيل 1.5: Council Critic (Groq / NVIDIA / SambaNova) =================
+def agent_council_critic(plan: dict) -> dict:
+    if not (GROQ_API_KEY or NVIDIA_API_KEY or SAMBANOVA_API_KEY):
+        return plan
+    editable = {
+        "title": plan.get("title", ""),
+        "subtitle": plan.get("subtitle", ""),
+        "language": plan.get("language", ""),
+        "cover_image_prompt": plan.get("cover_image_prompt", ""),
+        "tiktok_caption": plan.get("tiktok_caption", ""),
+        "slides": plan.get("slides", []),
+    }
+    prompt = f"""You are a ruthless Presentation Editor & TikTok Growth Critic.
+Review and polish this JSON slide deck plan:
+{json.dumps(editable, ensure_ascii=False)}
+
+STRICT RULES:
+1. Keep the EXACT JSON schema, keys, slide count, and language ({editable['language']}).
+2. Shorten any verbose heading (>6 words) or bullet/card body (>10 words) so slides stay ultra-clean.
+3. Remove any generic AI clichés and make every title punchy and human.
+4. Make `tiktok_caption` short, natural Arabic/Darja (1-2 lines + 4 hashtags), NO prices, invite DM ('تواصلوا معنا في الخاص للتفاصيل أو الطلب 📩').
+5. Ensure no two consecutive slides share the same `layout`.
+Return ONLY the improved valid JSON object."""
+    try:
+        polished = ask_llm_json(prompt, order=("groq", "nvidia", "sambanova", "openrouter"))
+        if isinstance(polished, dict) and isinstance(polished.get("slides"), list) and len(polished["slides"]) >= 4:
+            polished["theme"] = plan["theme"]
+            polished["references"] = plan["references"]
+            polished["trend_brief"] = plan["trend_brief"]
+            print("[COUNCIL_CRITIC] Plan polished successfully.")
+            return polished
+    except Exception as e:
+        print(f"[COUNCIL_CRITIC_SKIP] {e}")
     return plan
 
 
@@ -1276,6 +1350,7 @@ def main():
 
     trend_brief = agent_trend_scout(args.topic.strip(), args.lang.strip(), used_topics)
     plan = agent_creative_director(trend_brief, args.pages, last_theme_name=last_theme)
+    plan = agent_council_critic(plan)
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
     work_dir = OUTPUT_ROOT / f"run_{stamp}"
