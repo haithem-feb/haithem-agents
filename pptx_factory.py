@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt
 from matplotlib import font_manager
 import arabic_reshaper
 from bidi.algorithm import get_display
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageStat
 
 from pptx import Presentation
 from pptx.util import Inches, Pt
@@ -1070,6 +1070,118 @@ def normalize_cards(sl: dict) -> list[dict]:
     return clean[:3]
 
 
+def _append_creative_slide(prs: Presentation, sl: dict, slide_num: int, total_slides: int, theme: dict, font_name: str, is_rtl: bool, work_dir: Path):
+    blank = prs.slide_layouts[6]
+    slide = prs.slides.add_slide(blank)
+    bg_rgb = RGBColor(*theme["bg"])
+    card_rgb = RGBColor(*theme["card"])
+    acc_rgb = RGBColor(*theme["accent"])
+    txt_rgb = RGBColor(*theme["text"])
+    mut_rgb = RGBColor(*theme["muted"])
+    line_rgb = RGBColor(*theme["line"])
+
+    slide.background.fill.solid()
+    slide.background.fill.fore_color.rgb = bg_rgb
+    add_slide_transition(slide, random.choice(TRANSITIONS), use_morph=False)
+    set_speaker_notes(slide, sl.get("speaker_notes") or sl.get("heading", ""))
+
+    h_txt = smart_truncate(sl.get("heading", f"Slide {slide_num}"), 58)
+    ch_title = str(sl.get("chapter_title") or "")
+    cards = normalize_cards(sl)
+    bullets = [smart_truncate(b, 92) for b in (sl.get("bullets") or []) if str(b).strip()][:3]
+    s_anim = []
+
+    layout = sl.get("layout", "kpi_floating")
+    if layout == "chart" and sl.get("chart"):
+        htb = slide.shapes.add_textbox(Inches(0.85), Inches(0.5), Inches(11.63), Inches(0.85))
+        hp = htb.text_frame.paragraphs[0]
+        hp.text = h_txt
+        hp.font.name = font_name
+        hp.font.size = Pt(28)
+        hp.font.bold = True
+        hp.font.color.rgb = txt_rgb
+        set_rtl(hp, is_rtl)
+        add_thin_line(slide, Inches(0.85), Inches(1.38), Inches(11.63), Inches(0.03), line_rgb)
+        chart_img = generate_chart_image(sl["chart"], theme, work_dir / f"ext_chart_{slide_num}.png")
+        if chart_img and chart_img.exists():
+            pic = slide.shapes.add_picture(str(chart_img), Inches(0.85), Inches(1.75), width=Inches(7.0), height=Inches(4.7))
+            s_anim.append(pic.shape_id)
+        btb = slide.shapes.add_textbox(Inches(8.35), Inches(1.95), Inches(4.15), Inches(4.2))
+        btf = btb.text_frame
+        btf.word_wrap = True
+        for b_i, b in enumerate((bullets or [c["body"] for c in cards])[:3]):
+            bp = btf.paragraphs[0] if b_i == 0 else btf.add_paragraph()
+            bp.text = f"▸  {b}"
+            bp.font.name = font_name
+            bp.font.size = Pt(17)
+            bp.font.color.rgb = txt_rgb
+            bp.space_after = Pt(18)
+            set_rtl(bp, is_rtl)
+        s_anim.append(btb.shape_id)
+    elif layout == "big_quote" and (sl.get("quote") or {}).get("text"):
+        qtb = slide.shapes.add_textbox(Inches(1.2), Inches(1.85), Inches(10.93), Inches(4.4))
+        qtf = qtb.text_frame
+        qtf.word_wrap = True
+        qtf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        qp = qtf.paragraphs[0]
+        qp.text = smart_truncate(sl["quote"]["text"], 125)
+        qp.font.name = font_name
+        qp.font.size = Pt(30)
+        qp.font.bold = True
+        qp.font.color.rgb = txt_rgb
+        set_rtl(qp, is_rtl, center=True)
+        qa = qtf.add_paragraph()
+        qa.text = f"— {smart_truncate(sl['quote'].get('author', '2026 Insight'), 50)}"
+        qa.font.name = font_name
+        qa.font.size = Pt(17)
+        qa.font.color.rgb = acc_rgb
+        qa.space_before = Pt(18)
+        set_rtl(qa, is_rtl, center=True)
+        s_anim.append(qtb.shape_id)
+    else:
+        htb = slide.shapes.add_textbox(Inches(0.85), Inches(0.5), Inches(11.63), Inches(0.85))
+        hp = htb.text_frame.paragraphs[0]
+        hp.text = h_txt
+        hp.font.name = font_name
+        hp.font.size = Pt(28)
+        hp.font.bold = True
+        hp.font.color.rgb = txt_rgb
+        set_rtl(hp, is_rtl)
+        add_thin_line(slide, Inches(0.85), Inches(1.38), Inches(11.63), Inches(0.03), line_rgb)
+        s_anim.append(htb.shape_id)
+
+        ordered = list(reversed(cards[:3])) if is_rtl else cards[:3]
+        for c_i, item in enumerate(ordered):
+            cx = Inches(0.85 + c_i * 4.0)
+            box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, cx, Inches(2.0), Inches(3.6), Inches(4.2))
+            box.fill.solid()
+            box.fill.fore_color.rgb = card_rgb
+            box.line.color.rgb = line_rgb
+            add_thin_line(slide, cx + Inches(0.6), Inches(2.0), Inches(2.4), Inches(0.08), acc_rgb)
+            ctb = slide.shapes.add_textbox(cx + Inches(0.25), Inches(2.35), Inches(3.1), Inches(3.5))
+            ctf = ctb.text_frame
+            ctf.word_wrap = True
+            p1 = ctf.paragraphs[0]
+            p1.text = item["title"]
+            p1.font.name = font_name
+            p1.font.size = Pt(21)
+            p1.font.bold = True
+            p1.font.color.rgb = acc_rgb
+            set_rtl(p1, is_rtl)
+            if item["body"]:
+                p2 = ctf.add_paragraph()
+                p2.text = item["body"]
+                p2.font.name = font_name
+                p2.font.size = Pt(16)
+                p2.font.color.rgb = mut_rgb
+                p2.space_before = Pt(14)
+                set_rtl(p2, is_rtl)
+            s_anim.extend([box.shape_id, ctb.shape_id])
+
+    add_chapter_footer(slide, slide_num, total_slides, ch_title, theme, font_name, is_rtl)
+    add_entrance_animations(slide, s_anim, preset_idx=slide_num)
+
+
 def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset: Path | None, out_pptx: Path) -> Path:
     prs = Presentation(str(tpl_path))
     slides = prs.slides
@@ -1135,6 +1247,15 @@ def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset
         if b_shp:
             _set_text_keep_style(b_shp, "\n".join(f"{i+1}. {smart_truncate(r.split(' | ')[0], 68)}" for i, r in enumerate(refs[:5])))
 
+    target_pages = max(len(slides), int(plan.get("target_pages", len(content_slides) + 2)))
+    target_content = max(0, target_pages - 2)
+    existing_extra = max(0, len(slides) - 2)
+    font_name = "Tajawal" if is_rtl else "DejaVu Sans"
+    for idx_offset in range(existing_extra, min(len(content_slides), target_content)):
+        sl = content_slides[idx_offset]
+        sl["chapter_title"] = sl.get("chapter_title") or plan.get("title", "")
+        _append_creative_slide(prs, sl, len(prs.slides) + 1, target_pages, plan["theme"], font_name, is_rtl, work_dir)
+
     prs.save(str(out_pptx))
     return out_pptx
 
@@ -1149,14 +1270,18 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path, preferred_te
         make_cutout_png(hero_raw, hero_cutout, timeout_sec=45)
     hero_asset = hero_cutout if hero_cutout.exists() else None
 
-    tpl_candidates = list_template_files(TEMPLATES_DIR)
+    pref_l = (preferred_template or "").strip().lower()
+    force_creative = pref_l in ("creative", "none", "auto_creative", "no_template")
+
     tpl_path = None
-    if preferred_template:
-        cand = TEMPLATES_DIR / preferred_template
-        if cand.exists():
-            tpl_path = cand
-    if tpl_path is None and tpl_candidates:
-        tpl_path = pick_template_file(last_template=plan.get("last_template", ""), templates_dir=TEMPLATES_DIR)
+    if not force_creative:
+        tpl_candidates = list_template_files(TEMPLATES_DIR)
+        if preferred_template:
+            cand = TEMPLATES_DIR / preferred_template
+            if cand.exists():
+                tpl_path = cand
+        if tpl_path is None and tpl_candidates:
+            tpl_path = pick_template_file(last_template=plan.get("last_template", ""), templates_dir=TEMPLATES_DIR)
 
     if tpl_path is not None:
         try:
@@ -1166,7 +1291,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path, preferred_te
         except Exception as e:
             log_step(f"[TEMPLATE_FALLBACK] {tpl_path.name} failed ({e}); building programmatically.")
 
-    plan["used_template"] = "programmatic_v6_5"
+    plan["used_template"] = "creative_v6_5"
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -1813,6 +1938,28 @@ def get_slide_count(pptx_path: Path) -> int:
         return 4
 
 
+def _is_video_mostly_black(mp4_path: Path) -> bool:
+    sample_png = mp4_path.with_suffix(".sample.png")
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-ss", "00:00:02", "-i", str(mp4_path), "-frames:v", "1", str(sample_png)],
+            check=True, timeout=15,
+        )
+        if not sample_png.exists():
+            return True
+        im = Image.open(sample_png).convert("RGB")
+        mean_l = sum(ImageStat.Stat(im).mean) / 3.0
+        return mean_l < 8.0
+    except Exception:
+        return True
+    finally:
+        if sample_png.exists():
+            try:
+                sample_png.unlink()
+            except Exception:
+                pass
+
+
 def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: float = 2.6, fps: int = 24) -> bool:
     if not (shutil.which("Xvfb") and shutil.which("libreoffice") and shutil.which("xdotool") and shutil.which("ffmpeg")):
         return False
@@ -1820,20 +1967,26 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
     slides = get_slide_count(pptx_path)
     total_sec = max(6.0, slides * seconds_per_slide + 2.0)
     display = ":99"
+    runtime_dir = Path("/tmp/xdg_runtime")
+    runtime_dir.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["DISPLAY"] = display
     env["HOME"] = "/tmp"
+    env["XDG_RUNTIME_DIR"] = str(runtime_dir)
 
     raw_capture = out_mp4.with_suffix(".capture.mp4")
-    xvfb = lo = rec = None
+    xvfb = wm = lo = rec = None
     try:
         xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1280x720x24", "-ac"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.2)
+        if shutil.which("openbox"):
+            wm = subprocess.Popen(["openbox"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(0.6)
         lo = subprocess.Popen(
-            ["libreoffice", "--headless", "--norestore", "--nofirststartwizard", "--impress", "--show", str(pptx_path)],
+            ["libreoffice", "--norestore", "--nofirststartwizard", "--impress", "--show", str(pptx_path)],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        time.sleep(5.5)
+        time.sleep(6.5)
         rec = subprocess.Popen(
             [
                 "ffmpeg", "-y", "-loglevel", "error",
@@ -1851,6 +2004,9 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
         rec.wait(timeout=int(total_sec) + 35)
         if not raw_capture.exists() or raw_capture.stat().st_size < 10000:
             return False
+        if _is_video_mostly_black(raw_capture):
+            log_step("[VIDEO_RECORD_WARN] Recorded capture is mostly black; falling back.")
+            return False
 
         vf = (
             "scale=1080:-2:force_original_aspect_ratio=decrease,"
@@ -1866,7 +2022,7 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
         log_step(f"[VIDEO_RECORD_WARN] {e}")
         return False
     finally:
-        for p in (rec, lo, xvfb):
+        for p in (rec, lo, wm, xvfb):
             if p and p.poll() is None:
                 p.terminate()
                 try:
@@ -2158,6 +2314,7 @@ def main():
     log_step("[2/6] Art Director & Chapter Writer starting...")
     plan = agent_art_director(trend_brief, args.pages, last_style_name=last_style)
     plan["last_template"] = last_template
+    plan["target_pages"] = args.pages
     slides, refs = generate_all_slides_by_chapter(plan, args.pages)
     plan["slides"] = slides
     plan["references"] = refs
@@ -2185,7 +2342,7 @@ def main():
     drive_url = deliver_to_drive_and_worker(pptx_path, args.order_id.strip())
 
     actual_slides = len(plan["slides"]) + 2
-    tpl_used = plan.get("used_template", "programmatic_v6_5")
+    tpl_used = plan.get("used_template", "creative_v6_5")
     caption = (
         f"🎬 فيديو TikTok سينمائي V6.5 ({plan['language']} | {plan['theme']['name']} | {tpl_used})\n"
         f"📌 العنوان: {plan['title']}\n"
