@@ -166,6 +166,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20261223_1656/presentation_20261223_1656.pptx",
       "video": "pptx_studio/run_20261223_1656/presentation_20261223_1656_tiktok.mp4"
+    },
+    {
+      "date": "2026-12-23",
+      "created_at": "2026-12-23T17:10:21Z",
+      "title": "Anatomie 3D de la Tête Humaine",
+      "language": "French",
+      "theme": "Crimson Noir Keynote",
+      "template": "closing_cta.pptx",
+      "music": "track1.mp3",
+      "slides_count": 10,
+      "qa_status": "جولة 1 — التقييم: 9/10 (مقبول ✅)",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20261223_1708/presentation_20261223_1708.pptx",
+      "video": "pptx_studio/run_20261223_1708/presentation_20261223_1708_tiktok.mp4"
     }
   ],
   "orders": []
