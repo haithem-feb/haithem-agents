@@ -34,6 +34,10 @@ on:
         description: "Optional template filename inside assets (empty = auto)"
         required: false
         default: ""
+      order_id:
+        description: "Optional order ID to mark delivered via Worker (e.g. TTK-...)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -83,6 +87,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WHATSAPP_LINK: ${{ secrets.WHATSAPP_LINK }}
+          GOOGLE_SCRIPT_URL: ${{ secrets.GOOGLE_SCRIPT_URL }}
+          GOOGLE_SECRET: ${{ secrets.GOOGLE_SECRET }}
+          DRIVE_FOLDER_ID: ${{ secrets.DRIVE_FOLDER_ID }}
+          WORKER_DELIVER_URL: ${{ secrets.WORKER_DELIVER_URL }}
+          TIKTOK_WEBHOOK_SECRET: ${{ secrets.TIKTOK_WEBHOOK_SECRET }}
           ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
           ZERNIO_ACCOUNT_ID: ${{ secrets.ZERNIO_ACCOUNT_ID }}
           TIKTOK_PUBLISH_MODE: ${{ secrets.TIKTOK_PUBLISH_MODE }}
@@ -103,7 +112,8 @@ jobs:
             --pages "${{ github.event.inputs.pages || '10' }}" \
             --client "${{ github.event.inputs.client }}" \
             --paid "${{ github.event.inputs.paid || 'false' }}" \
-            --template "${{ github.event.inputs.template }}"
+            --template "${{ github.event.inputs.template }}" \
+            --order-id "${{ github.event.inputs.order_id }}"
 
       - name: Commit Studio Log
         run: |
