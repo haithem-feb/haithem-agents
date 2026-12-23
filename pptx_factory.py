@@ -1216,19 +1216,21 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
     try:
         media_url = ""
         last_upload_out = ""
-        for ep in (f"{ZERNIO_BASE_URL}/media", f"{ZERNIO_BASE_URL}/media/upload"):
+        for ep in (f"{ZERNIO_BASE_URL}/media", f"{ZERNIO_BASE_URL}/media/upload", f"{ZERNIO_BASE_URL}/media/presign"):
             upload_out = subprocess.check_output(
                 [
-                    "curl", "-sS", "-X", "POST", ep,
+                    "curl", "-sSL", "-w", "\nHTTP:%{http_code}", "-X", "POST", ep,
                     "-H", f"Authorization: Bearer {ZERNIO_API_KEY}",
                     "-F", f"file=@{mp4_path}",
                 ],
                 text=True,
                 timeout=60,
             )
+            print(f"[ZERNIO_UPLOAD {ep}]", upload_out[:300])
             last_upload_out = upload_out
+            body_only = upload_out.rsplit("\nHTTP:", 1)[0]
             try:
-                u_json = json.loads(upload_out)
+                u_json = json.loads(body_only)
                 media_url = (
                     u_json.get("url")
                     or (u_json.get("media") or {}).get("url")
