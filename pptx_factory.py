@@ -180,6 +180,13 @@ def smart_truncate(text: str, max_len: int) -> str:
     return cut if len(cut) >= int(max_len * 0.55) else s[:max_len].strip()
 
 
+def _fix_hashtag_spacing(text: str) -> str:
+    s = str(text or "")
+    s = re.sub(r"(\S)#", r"\1 #", s)
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    return s.strip()
+
+
 def find_font(bold: bool = True) -> str:
     preferred = (
         ["Tajawal-Bold.ttf", "Cairo-Bold.ttf", "NotoSansArabic-Bold.ttf", "DejaVuSans-Bold.ttf"]
@@ -880,7 +887,7 @@ Return strictly valid JSON:
   "language": "{lang}",
   "cover_photo_query": "2-to-5 word English real photo search query for cover",
   "hero_object_prompt": "Single concrete dark/colorful physical 3D object representing {topic} (avoid abstract glowing orbs)",
-  "tiktok_caption": "Clean caption in {lang} (1-2 lines), NO prices, invite DM, 4 hashtags including #الجزائر (NEVER mention other countries)",
+  "tiktok_caption": "Clean caption in {lang} (1-2 lines), NO prices, invite DM, 4 hashtags separated by single spaces (e.g. #Tag1 #Tag2 #Tag3 #الجزائر) including #الجزائر (NEVER mention other countries)",
   "chapters": [
     {{
       "chapter_num": 1,
@@ -2372,7 +2379,9 @@ def main():
     log_step(f"[5/6] Video ready: {mp4_path.name}")
 
     log_step("[6/6] Publishing to TikTok & sending to Telegram...")
-    post_status = auto_post_tiktok_zernio(mp4_path, plan.get("tiktok_caption", ""))
+    clean_caption = _fix_hashtag_spacing(plan.get("tiktok_caption", ""))
+    plan["tiktok_caption"] = clean_caption
+    post_status = auto_post_tiktok_zernio(mp4_path, clean_caption)
     log_step(f"[6/6] TikTok status: {post_status}")
 
     drive_url = deliver_to_drive_and_worker(pptx_path, args.order_id.strip())
