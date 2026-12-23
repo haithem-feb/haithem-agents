@@ -1,0 +1,25 @@
+name: Build Base Template
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-template:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet python-pptx
+      - run: python3 make_template.py
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add assets/template.pptx
+          git diff --cached --quiet || git commit -m "chore: add base pptx template"
+          git pull --rebase --autostash origin main
+          git push
