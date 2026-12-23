@@ -61,7 +61,7 @@ BARIDIMOB_RIP = "00799999002910315844"
 OUTPUT_ROOT = Path("pptx_studio")
 LOG_FILE = OUTPUT_ROOT / "studio_log.json"
 MUSIC_DIR = Path("assets/music")
-TEMPLATES_DIR = Path(os.getenv("PPTX_TEMPLATES_DIR", "assets/templates_30"))
+TEMPLATES_DIR = Path(os.getenv("PPTX_TEMPLATES_DIR", "assets"))
 
 UA_HEADERS = {
     "Content-Type": "application/json",
@@ -232,7 +232,7 @@ def save_log(data: dict):
     LOG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-# ================= إدارة مكتبة القوالب (assets/templates_30) =================
+# ================= إدارة مكتبة القوالب =================
 def list_template_files(templates_dir: Path = TEMPLATES_DIR) -> list[Path]:
     if not templates_dir.exists():
         return []
@@ -1978,6 +1978,20 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
     display = ":99"
     runtime_dir = Path("/tmp/xdg_runtime")
     runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    # تجهيز بروفايل LibreOffice مع تعطيل نافذة الترحيب وTip of the Day
+    lo_profile = Path("/tmp/lo_profile")
+    lo_user = lo_profile / "user"
+    lo_user.mkdir(parents=True, exist_ok=True)
+    (lo_user / "registrymodifications.xcu").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema">\n'
+        '  <item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="ShowTipOfTheDay" oor:op="fuse"><value>false</value></prop></item>\n'
+        '  <item oor:path="/org.openoffice.Setup/Office"><prop oor:name="ooSetupInstCompleted" oor:op="fuse"><value>true</value></prop></item>\n'
+        '</oor:items>\n',
+        encoding="utf-8",
+    )
+
     env = os.environ.copy()
     env["DISPLAY"] = display
     env["HOME"] = "/tmp"
@@ -1992,10 +2006,23 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
             wm = subprocess.Popen(["openbox"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(0.6)
         lo = subprocess.Popen(
-            ["libreoffice", "--norestore", "--nofirststartwizard", "--impress", "--show", str(pptx_path)],
+            [
+                "libreoffice",
+                f"-env:UserInstallation=file://{lo_profile}",
+                "--norestore", "--nofirststartwizard", "--nologo",
+                "--impress", "--show", str(pptx_path),
+            ],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        time.sleep(6.5)
+        time.sleep(6.0)
+
+        # إغلاق نافذة الترحيب تلقائياً إن ظهرت رغم الإعدادات
+        subprocess.run(
+            ["xdotool", "search", "--name", "Welcome", "windowclose"],
+            env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        time.sleep(1.0)
+
         rec = subprocess.Popen(
             [
                 "ffmpeg", "-y", "-loglevel", "error",
