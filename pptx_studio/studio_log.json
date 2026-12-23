@@ -230,6 +230,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20261223_1927/presentation_20261223_1927.pptx",
       "video": "pptx_studio/run_20261223_1927/presentation_20261223_1927_tiktok.mp4"
+    },
+    {
+      "date": "2026-12-23",
+      "created_at": "2026-12-23T20:46:06Z",
+      "title": "Solar Water Purification Revolution",
+      "language": "English",
+      "theme": "Carbon Amber Luxury",
+      "template": "closing_cta.pptx",
+      "music": "track2.mp3",
+      "slides_count": 10,
+      "qa_status": "جولة 1 — التقييم: 6/10 (تعديل 🔄)",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "https://docs.google.com/presentation/d/1VIPRZcVt9mQ2XbXsRA6TvYDLUBcGOtZs/edit?usp=drivesdk&ouid=101198029227829390894&rtpof=true&sd=true",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20261223_2044/presentation_20261223_2044.pptx",
+      "video": "pptx_studio/run_20261223_2044/presentation_20261223_2044_tiktok.mp4"
     }
   ],
   "orders": []
