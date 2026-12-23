@@ -27,6 +27,7 @@ from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.enum.shapes import MSO_SHAPE
+from pptx.shapes.picture import Picture
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls
 
@@ -53,6 +54,7 @@ BARIDIMOB_RIP = "00799999002910315844"
 OUTPUT_ROOT = Path("pptx_studio")
 LOG_FILE = OUTPUT_ROOT / "studio_log.json"
 MUSIC_DIR = Path("assets/music")
+TEMPLATES_DIR = Path(os.getenv("PPTX_TEMPLATES_DIR", "assets/templates"))
 
 UA_HEADERS = {
     "Content-Type": "application/json",
@@ -178,7 +180,7 @@ def find_font(bold: bool = True) -> str:
         ["Tajawal-Regular.ttf", "Cairo-Regular.ttf", "NotoSansArabic-Regular.ttf", "DejaVuSans.ttf"]
     )
     for pat in preferred:
-        for base in (Path("/usr/share/fonts"), Path.home() / ".local/share/fonts"):
+        for base in (Path("/usr/share/fonts"), Path.home() / ".local/share/fonts", Path("C:/Windows/Fonts")):
             if base.exists():
                 found = list(base.rglob(pat))
                 if found:
@@ -221,6 +223,97 @@ def load_log() -> dict:
 def save_log(data: dict):
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     LOG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+# ================= إدارة مكتبة القوالب (assets/templates) =================
+def list_template_files(templates_dir: Path = TEMPLATES_DIR) -> list[Path]:
+    if not templates_dir.exists():
+        return []
+    return sorted(
+        p for p in templates_dir.glob("*.pptx")
+        if p.is_file()
+        and not p.name.startswith("~$")
+        and "(1)" not in p.name
+        and "(3)" not in p.name
+    )
+
+
+def pick_template_file(last_template: str = "", templates_dir: Path = TEMPLATES_DIR) -> Path | None:
+    files = list_template_files(templates_dir)
+    if not files:
+        return None
+    pool = [f for f in files if f.name != last_template] if len(files) > 1 else files
+    return random.choice(pool)
+
+
+def _find_shape_ci(slide, name: str):
+    target = name.strip().upper()
+    for shp in slide.shapes:
+        if (shp.name or "").strip().upper() == target:
+            return shp
+    return None
+
+
+def _set_text_keep_style(shape, text: str):
+    if not shape.has_text_frame:
+        return
+    tf = shape.text_frame
+    lines = str(text).splitlines() if text else [""]
+    p0 = tf.paragraphs[0] if tf.paragraphs else tf.add_paragraph()
+    r0 = p0.runs[0] if p0.runs else None
+    fname = r0.font.name if r0 else None
+    fsize = r0.font.size if r0 else None
+    fbold = r0.font.bold if r0 else None
+    fcolor = None
+    if r0 and r0.font.color and r0.font.color.type is not None:
+        try:
+            fcolor = r0.font.color.rgb
+        except Exception:
+            fcolor = None
+    for extra in list(tf.paragraphs)[1:]:
+        parent = extra._p.getparent()
+        if parent is not None:
+            parent.remove(extra._p)
+    for idx, line in enumerate(lines):
+        p = p0 if idx == 0 else tf.add_paragraph()
+        p.text = ""
+        run = p.add_run()
+        run.text = line
+        if fname:
+            run.font.name = fname
+        if fsize:
+            run.font.size = Pt(fsize.pt)
+        if fbold is not None:
+            run.font.bold = fbold
+        if fcolor is not None:
+            try:
+                run.font.color.rgb = fcolor
+            except Exception:
+                pass
+
+
+def _replace_pic_keep_order(slide, target_name: str, img_path: Path | None, fallback_idx: int = 0):
+    if not img_path or not img_path.exists():
+        return
+    shape = _find_shape_ci(slide, target_name)
+    if shape is None:
+        pics = [s for s in slide.shapes if isinstance(s, Picture)]
+        if pics and fallback_idx < len(pics):
+            shape = pics[fallback_idx]
+    if shape is None:
+        return
+    left, top, width, height = shape.left, shape.top, shape.width, shape.height
+    sp = shape._element
+    parent = sp.getparent()
+    if parent is None:
+        return
+    pos = list(parent).index(sp)
+    parent.remove(sp)
+    new_pic = slide.shapes.add_picture(str(img_path), left, top, width=width, height=height)
+    np_el = new_pic._element
+    if np_el.getparent() is not None:
+        np_el.getparent().remove(np_el)
+    parent.insert(pos, np_el)
 
 
 def _repair_json_text(txt: str) -> str:
@@ -936,9 +1029,108 @@ def normalize_cards(sl: dict) -> list[dict]:
     return clean[:3]
 
 
-def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
+def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset: Path | None, out_pptx: Path) -> Path:
+    prs = Presentation(str(tpl_path))
+    slides = prs.slides
+    is_rtl = plan.get("language", "").lower().startswith("ar")
+    content_slides = plan.get("slides") or []
+
+    # Slide 0: Cover
+    if len(slides) >= 1:
+        s0 = slides[0]
+        set_speaker_notes(s0, plan.get("cover_speaker_notes") or f"{plan.get('title', '')}. {plan.get('subtitle', '')}")
+        t_shp = _find_shape_ci(s0, "TITLE")
+        sub_shp = _find_shape_ci(s0, "SUBTITLE")
+        if t_shp:
+            _set_text_keep_style(t_shp, smart_truncate(plan.get("title", ""), 78))
+        if sub_shp:
+            _set_text_keep_style(sub_shp, smart_truncate(plan.get("subtitle", ""), 105))
+        if hero_asset and hero_asset.exists():
+            _replace_pic_keep_order(s0, "HERO_IMG", hero_asset, fallback_idx=0)
+
+    # Slide 1: Cards (3 points)
+    if len(slides) >= 2 and content_slides:
+        s1 = slides[1]
+        c_slide = content_slides[0]
+        cards = normalize_cards(c_slide)
+        set_speaker_notes(s1, c_slide.get("speaker_notes") or c_slide.get("heading", ""))
+        mapping = [
+            ("TITLE", smart_truncate(c_slide.get("heading") or "Three Key Points", 58)),
+            ("CARD_1_TITLE", cards[0]["title"] if len(cards) > 0 else ""),
+            ("CARD_1_BODY", cards[0]["body"] if len(cards) > 0 else ""),
+            ("CARD_2_TITLE", cards[1]["title"] if len(cards) > 1 else ""),
+            ("CARD_2_BODY", cards[1]["body"] if len(cards) > 1 else ""),
+            ("CARD_3_TITLE", cards[2]["title"] if len(cards) > 2 else ""),
+            ("CARD_3_BODY", cards[2]["body"] if len(cards) > 2 else ""),
+            ("FOOTER", smart_truncate(c_slide.get("chapter_title") or plan.get("title", ""), 42)),
+        ]
+        for k, v in mapping:
+            shp = _find_shape_ci(s1, k)
+            if shp and v:
+                _set_text_keep_style(shp, v)
+
+    # Slide 2: Chart + Insights
+    if len(slides) >= 3:
+        s2 = slides[2]
+        ch_slide = next((s for s in content_slides if s.get("layout") == "chart" and s.get("chart")), None)
+        if ch_slide:
+            set_speaker_notes(s2, ch_slide.get("speaker_notes") or ch_slide.get("heading", ""))
+            chart_img = generate_chart_image(ch_slide["chart"], plan["theme"], work_dir / "tpl_chart_2.png")
+            if chart_img:
+                _replace_pic_keep_order(s2, "CHART_IMG", chart_img, fallback_idx=0)
+            t_shp = _find_shape_ci(s2, "TITLE")
+            if t_shp:
+                _set_text_keep_style(t_shp, smart_truncate(ch_slide.get("heading", "Insights"), 58))
+            b_shp = _find_shape_ci(s2, "BULLETS")
+            bullets = [smart_truncate(b, 92) for b in (ch_slide.get("bullets") or []) if str(b).strip()][:3]
+            if b_shp and bullets:
+                _set_text_keep_style(b_shp, "\n".join(f"▸ {b}" for b in bullets))
+
+    # Slide 3: Closing / References
+    if len(slides) >= 4:
+        s3 = slides[3]
+        refs = plan.get("references") or ["Verified 2026 academic and market research reports."]
+        set_speaker_notes(s3, "References and next steps.")
+        t_shp = _find_shape_ci(s3, "TITLE")
+        if t_shp:
+            _set_text_keep_style(t_shp, "المصادر والمراجع" if is_rtl else "References & Sources")
+        b_shp = _find_shape_ci(s3, "BULLETS")
+        if b_shp:
+            _set_text_keep_style(b_shp, "\n".join(f"{i+1}. {smart_truncate(r.split(' | ')[0], 68)}" for i, r in enumerate(refs[:5])))
+
+    prs.save(str(out_pptx))
+    return out_pptx
+
+
+def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path, preferred_template: str = "") -> Path:
     prefetch_all_media_parallel(plan, work_dir)
 
+    hero_raw = work_dir / "hero_raw.png"
+    hero_cutout = work_dir / "hero_cutout.png"
+    if not hero_cutout.exists() and hero_raw.exists():
+        log_step("[DESIGN] Running cutout quality check on 3D hero...")
+        make_cutout_png(hero_raw, hero_cutout, timeout_sec=45)
+    hero_asset = hero_cutout if hero_cutout.exists() else None
+
+    # محاولة استخدام مكتبة القوالب العشرة في assets/templates أولاً
+    tpl_candidates = list_template_files(TEMPLATES_DIR)
+    tpl_path = None
+    if preferred_template:
+        cand = TEMPLATES_DIR / preferred_template
+        if cand.exists():
+            tpl_path = cand
+    if tpl_path is None and tpl_candidates:
+        tpl_path = pick_template_file(last_template=plan.get("last_template", ""), templates_dir=TEMPLATES_DIR)
+
+    if tpl_path is not None:
+        try:
+            plan["used_template"] = tpl_path.name
+            log_step(f"[DESIGN] Using template library file: {tpl_path.name}")
+            return _inject_into_template(tpl_path, plan, work_dir, hero_asset, out_pptx)
+        except Exception as e:
+            log_step(f"[TEMPLATE_FALLBACK] {tpl_path.name} failed ({e}); building programmatically.")
+
+    plan["used_template"] = "programmatic_v6_5"
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -958,13 +1150,6 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     font_name = "Tajawal" if is_rtl else "DejaVu Sans"
     trans = random.choice(TRANSITIONS)
     total_slides = len(plan.get("slides", [])) + 2
-
-    hero_raw = work_dir / "hero_raw.png"
-    hero_cutout = work_dir / "hero_cutout.png"
-    if not hero_cutout.exists() and hero_raw.exists():
-        log_step("[DESIGN] Running cutout quality check on 3D hero...")
-        make_cutout_png(hero_raw, hero_cutout, timeout_sec=45)
-    hero_asset = hero_cutout if hero_cutout.exists() else None
 
     # 1) الغلاف
     s0 = prs.slides.add_slide(blank)
@@ -1797,6 +1982,7 @@ def main():
     parser.add_argument("--pages", type=int, default=10)
     parser.add_argument("--client", default="")
     parser.add_argument("--paid", default="false")
+    parser.add_argument("--template", default="")
     args = parser.parse_args()
 
     if args.mode == "report":
@@ -1811,6 +1997,7 @@ def main():
     used_topics = [p.get("title", "") for p in projects]
     last_style = projects[-1].get("theme", "") if projects else ""
     last_music = projects[-1].get("music", "") if projects else ""
+    last_template = projects[-1].get("template", "") if projects else ""
 
     log_step("[1/6] Trend Scout starting...")
     trend_brief = agent_trend_scout(args.topic.strip(), args.lang.strip(), used_topics)
@@ -1818,6 +2005,7 @@ def main():
 
     log_step("[2/6] Art Director & Chapter Writer starting...")
     plan = agent_art_director(trend_brief, args.pages, last_style_name=last_style)
+    plan["last_template"] = last_template
     slides, refs = generate_all_slides_by_chapter(plan, args.pages)
     plan["slides"] = slides
     plan["references"] = refs
@@ -1827,8 +2015,8 @@ def main():
     work_dir = OUTPUT_ROOT / f"run_{stamp}"
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    log_step("[3/6] Designing PPTX (V6.5)...")
-    pptx_path = agent_pptx_designer(plan, work_dir, work_dir / f"presentation_{stamp}.pptx")
+    log_step("[3/6] Designing PPTX (V6.5 + Template Library)...")
+    pptx_path = agent_pptx_designer(plan, work_dir, work_dir / f"presentation_{stamp}.pptx", preferred_template=args.template.strip())
 
     log_step("[4/6] Final QA Critic Loop...")
     pptx_path, qa_status = agent_final_qa_loop(plan, work_dir, pptx_path, max_rounds=2)
@@ -1843,8 +2031,9 @@ def main():
     log_step(f"[6/6] TikTok status: {post_status}")
 
     actual_slides = len(plan["slides"]) + 2
+    tpl_used = plan.get("used_template", "programmatic_v6_5")
     caption = (
-        f"🎬 فيديو TikTok سينمائي V6.5 ({plan['language']} | {plan['theme']['name']})\n"
+        f"🎬 فيديو TikTok سينمائي V6.5 ({plan['language']} | {plan['theme']['name']} | {tpl_used})\n"
         f"📌 العنوان: {plan['title']}\n"
         f"📑 عدد الشرائح: {actual_slides} | 🛡️ الناقد: {qa_status}\n"
         f"📡 حالة النشر على TikTok: {post_status}\n\n"
@@ -1853,7 +2042,7 @@ def main():
         f"💳 BaridiMob RIP: {BARIDIMOB_RIP}"
     )
     tg_send_file("sendVideo", "video", mp4_path, caption)
-    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت V6.5 + Morph + Speaker Notes ({actual_slides} شريحة) — السعر للعميل: {calculate_price_da(actual_slides)} دج")
+    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت V6.5 ({tpl_used}) — السعر للعميل: {calculate_price_da(actual_slides)} دج")
 
     log["projects"].append({
         "date": today_str(),
@@ -1861,6 +2050,7 @@ def main():
         "title": plan["title"],
         "language": plan["language"],
         "theme": plan["theme"]["name"],
+        "template": tpl_used,
         "music": music_used,
         "slides_count": actual_slides,
         "qa_status": qa_status,
