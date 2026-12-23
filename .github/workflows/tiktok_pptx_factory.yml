@@ -2,7 +2,7 @@ name: TikTok PPTX Autonomous Factory
 
 on:
   schedule:
-    - cron: "17 9,15 * * *"   # 10:17 صباحاً و 16:17 مساءً بتوقيت الجزائر (بعيداً عن ضغط رأس الساعة)
+    - cron: "17 9,15 * * *"   # 10:17 صباحاً و 16:17 مساءً بتوقيت الجزائر
     - cron: "17 21 * * *"     # 22:17 مساءً التقرير اليومي
   workflow_dispatch:
     inputs:
@@ -37,6 +37,7 @@ permissions:
 jobs:
   factory:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -51,8 +52,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq libreoffice poppler-utils ffmpeg curl fonts-dejavu-core
           mkdir -p ~/.local/share/fonts
-          curl -sL "https://github.com/google/fonts/raw/main/ofl/tajawal/Tajawal-Regular.ttf" -o ~/.local/share/fonts/Tajawal-Regular.ttf
-          curl -sL "https://github.com/google/fonts/raw/main/ofl/tajawal/Tajawal-Bold.ttf" -o ~/.local/share/fonts/Tajawal-Bold.ttf
+          curl -sL --max-time 30 "https://github.com/google/fonts/raw/main/ofl/tajawal/Tajawal-Regular.ttf" -o ~/.local/share/fonts/Tajawal-Regular.ttf
+          curl -sL --max-time 30 "https://github.com/google/fonts/raw/main/ofl/tajawal/Tajawal-Bold.ttf" -o ~/.local/share/fonts/Tajawal-Bold.ttf
           fc-cache -f
 
       - name: Install Python Libraries
@@ -61,6 +62,7 @@ jobs:
 
       - name: Run PPTX & TikTok Factory
         env:
+          PYTHONUNBUFFERED: "1"
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -75,6 +77,7 @@ jobs:
           ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
           ZERNIO_ACCOUNT_ID: ${{ secrets.ZERNIO_ACCOUNT_ID }}
           TIKTOK_PUBLISH_MODE: ${{ secrets.TIKTOK_PUBLISH_MODE }}
+          TIKTOK_PRIVACY_LEVEL: ${{ secrets.TIKTOK_PRIVACY_LEVEL }}
         run: |
           MODE="${{ github.event.inputs.mode }}"
           if [ -z "$MODE" ]; then
@@ -84,7 +87,7 @@ jobs:
               MODE="produce"
             fi
           fi
-          python3 pptx_factory.py \
+          python3 -u pptx_factory.py \
             --mode "$MODE" \
             --topic "${{ github.event.inputs.topic }}" \
             --lang "${{ github.event.inputs.lang }}" \
@@ -98,4 +101,5 @@ jobs:
           git config user.email "bot@haithem-agents.local"
           git add pptx_studio/studio_log.json || true
           git diff --cached --quiet || git commit -m "chore: update pptx studio log"
+          git pull --rebase || true
           git push || true
