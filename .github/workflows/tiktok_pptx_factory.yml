@@ -57,7 +57,7 @@ jobs:
 
       - name: Install Python Libraries
         run: |
-          pip install --quiet python-pptx pillow matplotlib arabic-reshaper python-bidi
+          pip install --quiet python-pptx pillow matplotlib arabic-reshaper python-bidi rembg onnxruntime
 
       - name: Run PPTX & TikTok Factory
         env:
