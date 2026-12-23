@@ -61,7 +61,7 @@ BARIDIMOB_RIP = "00799999002910315844"
 OUTPUT_ROOT = Path("pptx_studio")
 LOG_FILE = OUTPUT_ROOT / "studio_log.json"
 MUSIC_DIR = Path("assets/music")
-TEMPLATES_DIR = Path(os.getenv("PPTX_TEMPLATES_DIR", "assets/templates"))
+TEMPLATES_DIR = Path(os.getenv("PPTX_TEMPLATES_DIR", "assets/templates_30"))
 
 UA_HEADERS = {
     "Content-Type": "application/json",
@@ -232,7 +232,7 @@ def save_log(data: dict):
     LOG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-# ================= إدارة مكتبة القوالب (assets/templates) =================
+# ================= إدارة مكتبة القوالب (assets/templates_30) =================
 def list_template_files(templates_dir: Path = TEMPLATES_DIR) -> list[Path]:
     if not templates_dir.exists():
         return []
@@ -261,7 +261,7 @@ def _find_shape_ci(slide, name: str):
     return None
 
 
-def _set_text_keep_style(shape, text: str):
+def _set_text_keep_style(shape, text: str, is_rtl: bool = False):
     if not shape.has_text_frame:
         return
     tf = shape.text_frame
@@ -284,9 +284,16 @@ def _set_text_keep_style(shape, text: str):
     for idx, line in enumerate(lines):
         p = p0 if idx == 0 else tf.add_paragraph()
         p.text = ""
+        if is_rtl:
+            pPr = p._p.get_or_add_pPr()
+            pPr.set("rtl", "1")
+            if p.alignment != PP_ALIGN.CENTER:
+                p.alignment = PP_ALIGN.RIGHT
         run = p.add_run()
         run.text = line
-        if fname:
+        if is_rtl:
+            run.font.name = "Tajawal"
+        elif fname:
             run.font.name = fname
         if fsize:
             run.font.size = Pt(fsize.pt)
@@ -297,6 +304,45 @@ def _set_text_keep_style(shape, text: str):
                 run.font.color.rgb = fcolor
             except Exception:
                 pass
+
+
+def trim_slides_to(prs: Presentation, keep_count: int, keep_last: bool = True):
+    total = len(prs.slides)
+    keep_count = max(1, min(int(keep_count), total))
+    if keep_count >= total:
+        return
+    sldIdLst = prs.slides._sldIdLst
+    if keep_last and keep_count >= 2:
+        remove_indices = list(range(keep_count - 1, total - 1))
+    else:
+        remove_indices = list(range(keep_count, total))
+
+    for idx in reversed(remove_indices):
+        sldId = sldIdLst[idx]
+        rId = sldId.rId
+        sldIdLst.remove(sldId)
+        if rId in prs.part.rels:
+            prs.part.drop_rel(rId)
+
+
+def _fill_table_placeholder(slide, tbl_data: dict, is_rtl: bool):
+    shp = _find_shape_ci(slide, "TABLE_PLACEHOLDER")
+    if shp is None or not shp.has_table:
+        return
+    table = shp.table
+    headers = (tbl_data.get("headers") or ["Criteria", "Option A", "Option B"])[:3]
+    rows = [r[:3] for r in (tbl_data.get("rows") or []) if isinstance(r, list) and r][:3]
+    if is_rtl:
+        headers = list(reversed(headers))
+        rows = [list(reversed(r)) for r in rows]
+
+    for c_i in range(min(len(headers), len(table.columns))):
+        _set_text_keep_style(table.cell(0, c_i), smart_truncate(headers[c_i], 28), is_rtl=is_rtl)
+    for r_i, r_vals in enumerate(rows, start=1):
+        if r_i >= len(table.rows):
+            break
+        for c_i in range(min(len(r_vals), len(table.columns))):
+            _set_text_keep_style(table.cell(r_i, c_i), smart_truncate(r_vals[c_i], 34), is_rtl=is_rtl)
 
 
 def _replace_pic_keep_order(slide, target_name: str, img_path: Path | None, fallback_idx: int = 0):
@@ -1070,136 +1116,27 @@ def normalize_cards(sl: dict) -> list[dict]:
     return clean[:3]
 
 
-def _append_creative_slide(prs: Presentation, sl: dict, slide_num: int, total_slides: int, theme: dict, font_name: str, is_rtl: bool, work_dir: Path):
-    blank = prs.slide_layouts[6]
-    slide = prs.slides.add_slide(blank)
-    bg_rgb = RGBColor(*theme["bg"])
-    card_rgb = RGBColor(*theme["card"])
-    acc_rgb = RGBColor(*theme["accent"])
-    txt_rgb = RGBColor(*theme["text"])
-    mut_rgb = RGBColor(*theme["muted"])
-    line_rgb = RGBColor(*theme["line"])
-
-    slide.background.fill.solid()
-    slide.background.fill.fore_color.rgb = bg_rgb
-    add_slide_transition(slide, random.choice(TRANSITIONS), use_morph=False)
-    set_speaker_notes(slide, sl.get("speaker_notes") or sl.get("heading", ""))
-
-    h_txt = smart_truncate(sl.get("heading", f"Slide {slide_num}"), 58)
-    ch_title = str(sl.get("chapter_title") or "")
-    cards = normalize_cards(sl)
-    bullets = [smart_truncate(b, 92) for b in (sl.get("bullets") or []) if str(b).strip()][:3]
-    s_anim = []
-
-    layout = sl.get("layout", "kpi_floating")
-    if layout == "chart" and sl.get("chart"):
-        htb = slide.shapes.add_textbox(Inches(0.85), Inches(0.5), Inches(11.63), Inches(0.85))
-        hp = htb.text_frame.paragraphs[0]
-        hp.text = h_txt
-        hp.font.name = font_name
-        hp.font.size = Pt(28)
-        hp.font.bold = True
-        hp.font.color.rgb = txt_rgb
-        set_rtl(hp, is_rtl)
-        add_thin_line(slide, Inches(0.85), Inches(1.38), Inches(11.63), Inches(0.03), line_rgb)
-        chart_img = generate_chart_image(sl["chart"], theme, work_dir / f"ext_chart_{slide_num}.png")
-        if chart_img and chart_img.exists():
-            pic = slide.shapes.add_picture(str(chart_img), Inches(0.85), Inches(1.75), width=Inches(7.0), height=Inches(4.7))
-            s_anim.append(pic.shape_id)
-        btb = slide.shapes.add_textbox(Inches(8.35), Inches(1.95), Inches(4.15), Inches(4.2))
-        btf = btb.text_frame
-        btf.word_wrap = True
-        for b_i, b in enumerate((bullets or [c["body"] for c in cards])[:3]):
-            bp = btf.paragraphs[0] if b_i == 0 else btf.add_paragraph()
-            bp.text = f"▸  {b}"
-            bp.font.name = font_name
-            bp.font.size = Pt(17)
-            bp.font.color.rgb = txt_rgb
-            bp.space_after = Pt(18)
-            set_rtl(bp, is_rtl)
-        s_anim.append(btb.shape_id)
-    elif layout == "big_quote" and (sl.get("quote") or {}).get("text"):
-        qtb = slide.shapes.add_textbox(Inches(1.2), Inches(1.85), Inches(10.93), Inches(4.4))
-        qtf = qtb.text_frame
-        qtf.word_wrap = True
-        qtf.vertical_anchor = MSO_ANCHOR.MIDDLE
-        qp = qtf.paragraphs[0]
-        qp.text = smart_truncate(sl["quote"]["text"], 125)
-        qp.font.name = font_name
-        qp.font.size = Pt(30)
-        qp.font.bold = True
-        qp.font.color.rgb = txt_rgb
-        set_rtl(qp, is_rtl, center=True)
-        qa = qtf.add_paragraph()
-        qa.text = f"— {smart_truncate(sl['quote'].get('author', '2026 Insight'), 50)}"
-        qa.font.name = font_name
-        qa.font.size = Pt(17)
-        qa.font.color.rgb = acc_rgb
-        qa.space_before = Pt(18)
-        set_rtl(qa, is_rtl, center=True)
-        s_anim.append(qtb.shape_id)
-    else:
-        htb = slide.shapes.add_textbox(Inches(0.85), Inches(0.5), Inches(11.63), Inches(0.85))
-        hp = htb.text_frame.paragraphs[0]
-        hp.text = h_txt
-        hp.font.name = font_name
-        hp.font.size = Pt(28)
-        hp.font.bold = True
-        hp.font.color.rgb = txt_rgb
-        set_rtl(hp, is_rtl)
-        add_thin_line(slide, Inches(0.85), Inches(1.38), Inches(11.63), Inches(0.03), line_rgb)
-        s_anim.append(htb.shape_id)
-
-        ordered = list(reversed(cards[:3])) if is_rtl else cards[:3]
-        for c_i, item in enumerate(ordered):
-            cx = Inches(0.85 + c_i * 4.0)
-            box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, cx, Inches(2.0), Inches(3.6), Inches(4.2))
-            box.fill.solid()
-            box.fill.fore_color.rgb = card_rgb
-            box.line.color.rgb = line_rgb
-            add_thin_line(slide, cx + Inches(0.6), Inches(2.0), Inches(2.4), Inches(0.08), acc_rgb)
-            ctb = slide.shapes.add_textbox(cx + Inches(0.25), Inches(2.35), Inches(3.1), Inches(3.5))
-            ctf = ctb.text_frame
-            ctf.word_wrap = True
-            p1 = ctf.paragraphs[0]
-            p1.text = item["title"]
-            p1.font.name = font_name
-            p1.font.size = Pt(21)
-            p1.font.bold = True
-            p1.font.color.rgb = acc_rgb
-            set_rtl(p1, is_rtl)
-            if item["body"]:
-                p2 = ctf.add_paragraph()
-                p2.text = item["body"]
-                p2.font.name = font_name
-                p2.font.size = Pt(16)
-                p2.font.color.rgb = mut_rgb
-                p2.space_before = Pt(14)
-                set_rtl(p2, is_rtl)
-            s_anim.extend([box.shape_id, ctb.shape_id])
-
-    add_chapter_footer(slide, slide_num, total_slides, ch_title, theme, font_name, is_rtl)
-    add_entrance_animations(slide, s_anim, preset_idx=slide_num)
-
-
 def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset: Path | None, out_pptx: Path) -> Path:
     prs = Presentation(str(tpl_path))
-    slides = prs.slides
+    slides = list(prs.slides)
     is_rtl = plan.get("language", "").lower().startswith("ar")
     content_slides = plan.get("slides") or []
+    target_pages = max(4, min(len(slides), int(plan.get("target_pages", len(content_slides) + 2))))
 
+    # 1) الغلاف (Slide 1)
     if len(slides) >= 1:
         s0 = slides[0]
         set_speaker_notes(s0, plan.get("cover_speaker_notes") or f"{plan.get('title', '')}. {plan.get('subtitle', '')}")
         t_shp = _find_shape_ci(s0, "TITLE")
         sub_shp = _find_shape_ci(s0, "SUBTITLE")
         if t_shp:
-            _set_text_keep_style(t_shp, smart_truncate(plan.get("title", ""), 78))
+            _set_text_keep_style(t_shp, smart_truncate(plan.get("title", ""), 78), is_rtl=is_rtl)
         if sub_shp:
-            _set_text_keep_style(sub_shp, smart_truncate(plan.get("subtitle", ""), 105))
+            _set_text_keep_style(sub_shp, smart_truncate(plan.get("subtitle", ""), 105), is_rtl=is_rtl)
         if hero_asset and hero_asset.exists():
             _replace_pic_keep_order(s0, "HERO_IMG", hero_asset, fallback_idx=0)
 
+    # 2) بطاقات النظرة العامة (Slide 2)
     if len(slides) >= 2 and content_slides:
         s1 = slides[1]
         c_slide = content_slides[0]
@@ -1218,8 +1155,9 @@ def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset
         for k, v in mapping:
             shp = _find_shape_ci(s1, k)
             if shp and v:
-                _set_text_keep_style(shp, v)
+                _set_text_keep_style(shp, v, is_rtl=is_rtl)
 
+    # 3) الرسم البياني (Slide 3)
     if len(slides) >= 3:
         s2 = slides[2]
         ch_slide = next((s for s in content_slides if s.get("layout") == "chart" and s.get("chart")), None)
@@ -1230,31 +1168,102 @@ def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset
                 _replace_pic_keep_order(s2, "CHART_IMG", chart_img, fallback_idx=0)
             t_shp = _find_shape_ci(s2, "TITLE")
             if t_shp:
-                _set_text_keep_style(t_shp, smart_truncate(ch_slide.get("heading", "Insights"), 58))
+                _set_text_keep_style(t_shp, smart_truncate(ch_slide.get("heading", "Insights"), 58), is_rtl=is_rtl)
             b_shp = _find_shape_ci(s2, "BULLETS")
             bullets = [smart_truncate(b, 92) for b in (ch_slide.get("bullets") or []) if str(b).strip()][:3]
             if b_shp and bullets:
-                _set_text_keep_style(b_shp, "\n".join(f"▸ {b}" for b in bullets))
+                _set_text_keep_style(b_shp, "\n".join(f"▸ {b}" for b in bullets), is_rtl=is_rtl)
 
+    # 4) المراجع (Slide 4)
     if len(slides) >= 4:
         s3 = slides[3]
         refs = plan.get("references") or ["Verified 2026 academic and market research reports."]
         set_speaker_notes(s3, "References and next steps.")
         t_shp = _find_shape_ci(s3, "TITLE")
         if t_shp:
-            _set_text_keep_style(t_shp, "المصادر والمراجع" if is_rtl else "References & Sources")
+            _set_text_keep_style(t_shp, "المصادر والمراجع" if is_rtl else "References & Sources", is_rtl=is_rtl)
         b_shp = _find_shape_ci(s3, "BULLETS")
         if b_shp:
-            _set_text_keep_style(b_shp, "\n".join(f"{i+1}. {smart_truncate(r.split(' | ')[0], 68)}" for i, r in enumerate(refs[:5])))
+            _set_text_keep_style(b_shp, "\n".join(f"{i+1}. {smart_truncate(r.split(' | ')[0], 68)}" for i, r in enumerate(refs[:5])), is_rtl=is_rtl)
 
-    target_pages = max(len(slides), int(plan.get("target_pages", len(content_slides) + 2)))
-    target_content = max(0, target_pages - 2)
-    existing_extra = max(0, len(slides) - 2)
-    font_name = "Tajawal" if is_rtl else "DejaVu Sans"
-    for idx_offset in range(existing_extra, min(len(content_slides), target_content)):
-        sl = content_slides[idx_offset]
-        sl["chapter_title"] = sl.get("chapter_title") or plan.get("title", "")
-        _append_creative_slide(prs, sl, len(prs.slides) + 1, target_pages, plan["theme"], font_name, is_rtl, work_dir)
+    # 5) الشرائح الوسطى (5 إلى target_pages - 1) في قوالب الـ 30 شريحة
+    has_closing = len(slides) >= 30
+    middle_limit = (target_pages - 1) if (has_closing and target_pages >= 5) else target_pages
+    for s_idx in range(4, min(middle_limit, len(slides) - (1 if has_closing else 0))):
+        sl_obj = slides[s_idx]
+        src = content_slides[(s_idx - 2) % len(content_slides)] if content_slides else {}
+        set_speaker_notes(sl_obj, src.get("speaker_notes") or src.get("heading", ""))
+
+        t_shp = _find_shape_ci(sl_obj, "TITLE")
+        if t_shp:
+            _set_text_keep_style(t_shp, smart_truncate(src.get("heading") or plan.get("title", ""), 58), is_rtl=is_rtl)
+
+        sub_shp = _find_shape_ci(sl_obj, "SUBTITLE")
+        if sub_shp:
+            _set_text_keep_style(sub_shp, smart_truncate(src.get("chapter_title") or plan.get("subtitle", ""), 95), is_rtl=is_rtl)
+
+        f_shp = _find_shape_ci(sl_obj, "FOOTER")
+        if f_shp:
+            _set_text_keep_style(f_shp, smart_truncate(src.get("chapter_title") or plan.get("title", ""), 42), is_rtl=is_rtl)
+
+        if _find_shape_ci(sl_obj, "BG_IMG") is not None:
+            raw_bg = work_dir / f"tpl_bg_{s_idx+1}.jpg"
+            if not raw_bg.exists():
+                fetch_or_generate_photo(src.get("photo_query") or src.get("heading") or plan.get("title", ""), plan["theme"], raw_bg, prefer_real=True)
+            if raw_bg.exists():
+                _replace_pic_keep_order(sl_obj, "BG_IMG", raw_bg, fallback_idx=0)
+
+        cards = normalize_cards(src)
+        for ci in range(3):
+            ct = _find_shape_ci(sl_obj, f"CARD_{ci+1}_TITLE")
+            cb = _find_shape_ci(sl_obj, f"CARD_{ci+1}_BODY")
+            if ct and ci < len(cards):
+                _set_text_keep_style(ct, cards[ci]["title"], is_rtl=is_rtl)
+            if cb and ci < len(cards):
+                _set_text_keep_style(cb, cards[ci]["body"], is_rtl=is_rtl)
+
+        b_shp = _find_shape_ci(sl_obj, "BULLETS")
+        bullets = [smart_truncate(b, 92) for b in (src.get("bullets") or []) if str(b).strip()][:3]
+        if not bullets and cards:
+            bullets = [c["body"] or c["title"] for c in cards[:3]]
+        if b_shp and bullets:
+            _set_text_keep_style(b_shp, "\n".join(f"▸ {b}" for b in bullets), is_rtl=is_rtl)
+
+        kpis = src.get("kpis") or []
+        for ki in range(3):
+            kv = _find_shape_ci(sl_obj, f"KPI_{ki+1}_VAL")
+            kl = _find_shape_ci(sl_obj, f"KPI_{ki+1}_LBL")
+            if kv and ki < len(kpis):
+                _set_text_keep_style(kv, smart_truncate(kpis[ki].get("value", ""), 12), is_rtl=False)
+            if kl and ki < len(kpis):
+                _set_text_keep_style(kl, smart_truncate(kpis[ki].get("label", ""), 42), is_rtl=is_rtl)
+
+        qt = _find_shape_ci(sl_obj, "QUOTE_TEXT")
+        qa = _find_shape_ci(sl_obj, "QUOTE_AUTHOR")
+        qdata = src.get("quote") or {}
+        if qt and qdata.get("text"):
+            _set_text_keep_style(qt, f"“{smart_truncate(qdata['text'], 125)}”", is_rtl=is_rtl)
+        if qa and qdata.get("author"):
+            _set_text_keep_style(qa, f"— {smart_truncate(qdata['author'], 48)}", is_rtl=is_rtl)
+
+        if src.get("table"):
+            _fill_table_placeholder(sl_obj, src["table"], is_rtl=is_rtl)
+
+    # 6) شريحة الختام (Slide 30)
+    if has_closing:
+        s_end = slides[-1]
+        set_speaker_notes(s_end, "Thank you for watching. Contact us for custom presentations.")
+        t_end = _find_shape_ci(s_end, "TITLE")
+        sub_end = _find_shape_ci(s_end, "SUBTITLE")
+        f_end = _find_shape_ci(s_end, "FOOTER")
+        if t_end:
+            _set_text_keep_style(t_end, "شكراً لحسن المتابعة" if is_rtl else "Thank You", is_rtl=is_rtl)
+        if sub_end:
+            _set_text_keep_style(sub_end, "للطلب أو التفاصيل تواصلوا معنا في الخاص" if is_rtl else "DM us for custom presentations", is_rtl=is_rtl)
+        if f_end:
+            _set_text_keep_style(f_end, smart_truncate(WHATSAPP_LINK, 55), is_rtl=is_rtl)
+
+    trim_slides_to(prs, target_pages, keep_last=(has_closing and target_pages >= 5))
 
     prs.save(str(out_pptx))
     return out_pptx
@@ -2324,7 +2333,7 @@ def main():
     work_dir = OUTPUT_ROOT / f"run_{stamp}"
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    log_step("[3/6] Designing PPTX (V6.5 + Template Library)...")
+    log_step("[3/6] Designing PPTX (V6.5 + 30-Slide Template Library)...")
     pptx_path = agent_pptx_designer(plan, work_dir, work_dir / f"presentation_{stamp}.pptx", preferred_template=args.template.strip())
 
     log_step("[4/6] Final QA Critic Loop...")
@@ -2341,7 +2350,7 @@ def main():
 
     drive_url = deliver_to_drive_and_worker(pptx_path, args.order_id.strip())
 
-    actual_slides = len(plan["slides"]) + 2
+    actual_slides = get_slide_count(pptx_path)
     tpl_used = plan.get("used_template", "creative_v6_5")
     caption = (
         f"🎬 فيديو TikTok سينمائي V6.5 ({plan['language']} | {plan['theme']['name']} | {tpl_used})\n"
