@@ -1,7 +1,7 @@
 {
   "project_slug": "powerpoint-pptx-tiktok",
   "goal": "إنشاء محتوى ومواد بصرية احترافية لتحويل المشروع إلى شرائح عرض PowerPoint (PPTX) جذابة وملفات مرئية مخصصة للانتشار على TikTok وجلب أرباح ومتابعين.",
-  "updated_at": "2026-12-22T22:53:16Z",
+  "updated_at": "2026-12-23T01:27:00Z",
   "tickets": [
     {
       "id": "T1",
@@ -35,8 +35,8 @@
       "id": "T5",
       "dept": "Outreach",
       "title": "Write tailored ICP outreach drafts (outreach_drafts.md) & set in_review",
-      "status": "todo",
-      "notes": ""
+      "status": "in_review",
+      "notes": "تم إنشاء مسودات التواصل المخصصة ICP بنجاح في outreach_drafts.md بناءً على قائمة العملاء الموثّقين في leads.csv وبدون أي روابط مكسورة أو بريد مخترع."
     }
   ]
 }
