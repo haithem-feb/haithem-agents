@@ -19,7 +19,7 @@ on:
         required: false
         default: ""
       pages:
-        description: "Number of slides (default 10)"
+        description: "Number of slides (default 10, max 30)"
         required: false
         default: "10"
       client:
@@ -31,7 +31,7 @@ on:
         required: false
         default: "false"
       template:
-        description: "Optional template filename inside assets (empty = auto)"
+        description: "Optional template filename inside assets/templates_30 (or 'creative', empty = auto)"
         required: false
         default: ""
       order_id:
@@ -58,7 +58,7 @@ jobs:
       - name: Install System Tools & Modern Arabic Font (Tajawal)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libreoffice poppler-utils ffmpeg curl fonts-dejavu-core xvfb xdotool
+          sudo apt-get install -y -qq libreoffice poppler-utils ffmpeg curl fonts-dejavu-core xvfb xdotool openbox
           mkdir -p ~/.local/share/fonts
           curl -sL --max-time 30 "https://github.com/google/fonts/raw/main/ofl/tajawal/Tajawal-Regular.ttf" -o ~/.local/share/fonts/Tajawal-Regular.ttf
           curl -sL --max-time 30 "https://github.com/google/fonts/raw/main/ofl/tajawal/Tajawal-Bold.ttf" -o ~/.local/share/fonts/Tajawal-Bold.ttf
@@ -70,12 +70,12 @@ jobs:
 
       - name: Verify Template Library
         run: |
-          ls -la assets || true
+          ls -la assets/templates_30 || true
 
       - name: Run PPTX & TikTok Factory
         env:
           PYTHONUNBUFFERED: "1"
-          PPTX_TEMPLATES_DIR: "assets"
+          PPTX_TEMPLATES_DIR: "assets/templates_30"
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
