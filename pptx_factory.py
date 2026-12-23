@@ -57,49 +57,38 @@ UA_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
 }
 
-DESIGN_PLAYBOOK = """CINEMATIC EDITORIAL DESIGN PLAYBOOK (STRICT):
-1. Visual Hierarchy: Every slide must have ONE bold focal point (a full-bleed cinematic photo, a floating cutout hero object, a giant KPI, or a clean chart).
-2. 45% Whitespace Rule: Keep text ultra-concise (max 9 words per card/bullet, max 5 words per heading).
-3. Action Titles: Chart and data slides must state the insight directly (e.g., 'Usage grew 64% in 2 years').
-4. Never output paragraphs. Use cinematic layouts: full_bleed_hero, morph_spotlight, bento_grid, kpi_cards, chart, timeline, comparison_table, big_quote.
-5. Strict Anti-Repetition: Never use the same layout twice in a row."""
+DESIGN_PLAYBOOK = """CINEMATIC EDITORIAL DESIGN PLAYBOOK V3 (STRICT):
+1. Minimalist Editorial Style: NO heavy boxed cards. Floating bold typography, thin accent lines, huge numbers, and high contrast.
+2. Continuous Morph Choreography: Slides 1-4 feature the SAME cutout hero object gliding smoothly across positions.
+3. Concise Punchy Copy: Headings MAX 5 words. Every item/card MUST have BOTH a sharp title (2-4 words) AND a concrete body (6-11 words). Never leave body empty.
+4. Action Titles: Chart and data slides must state the insight directly.
+5. Strict Anti-Repetition: Vary layouts across remaining slides (full_bleed_hero, kpi_floating, chart, timeline_clean, comparison_table, big_quote)."""
 
 THEMES = [
     {
         "name": "Obsidian Cyan",
         "palette_prompt": "deep midnight navy #0B1120 and electric cyan #38BDF8 accents, cinematic studio lighting",
-        "bg": (11, 17, 32), "card": (22, 33, 56), "accent": (56, 189, 248), "accent2": (129, 140, 248),
-        "text": (248, 250, 252), "muted": (148, 163, 184),
-    },
-    {
-        "name": "Clean Swiss Editorial",
-        "palette_prompt": "crisp off-white #F8FAFC background, bold cobalt blue #2563EB and slate accents, ultra-clean editorial photography",
-        "bg": (248, 250, 252), "card": (255, 255, 255), "accent": (37, 99, 235), "accent2": (15, 23, 42),
-        "text": (15, 23, 42), "muted": (100, 116, 139),
+        "bg": (10, 14, 26), "card": (20, 29, 48), "accent": (56, 189, 248), "text": (248, 250, 252), "muted": (148, 163, 184),
     },
     {
         "name": "Carbon Amber",
-        "palette_prompt": "matte charcoal #141418 and warm gold amber #F59E0B highlights, luxury cinematic dark aesthetic",
-        "bg": (20, 20, 24), "card": (34, 34, 42), "accent": (245, 158, 11), "accent2": (251, 191, 36),
-        "text": (250, 250, 250), "muted": (161, 161, 170),
+        "palette_prompt": "matte obsidian #111115 and warm gold amber #F59E0B highlights, luxury cinematic dark aesthetic",
+        "bg": (16, 16, 20), "card": (28, 28, 36), "accent": (245, 158, 11), "text": (250, 250, 250), "muted": (161, 161, 170),
     },
     {
-        "name": "Forest Mint",
-        "palette_prompt": "deep dark pine green #071F1A and crisp mint emerald #10B981 accents, modern editorial tech lighting",
-        "bg": (7, 31, 26), "card": (14, 52, 44), "accent": (16, 185, 129), "accent2": (52, 211, 153),
-        "text": (240, 253, 250), "muted": (153, 246, 228),
+        "name": "Crimson Noir",
+        "palette_prompt": "deep charcoal black #0E0B0D and dramatic crimson red #EF4444 accents, Apple keynote editorial lighting",
+        "bg": (14, 11, 13), "card": (28, 22, 26), "accent": (239, 68, 68), "text": (248, 250, 252), "muted": (168, 162, 166),
     },
     {
-        "name": "Royal Slate Violet",
-        "palette_prompt": "deep obsidian indigo #111026 and luminous soft violet #A78BFA accents, futuristic minimalist editorial style",
-        "bg": (17, 16, 38), "card": (30, 27, 64), "accent": (167, 139, 250), "accent2": (196, 181, 253),
-        "text": (248, 250, 252), "muted": (165, 180, 252),
+        "name": "Forest Emerald",
+        "palette_prompt": "deep dark pine #061A16 and crisp emerald #10B981 accents, modern editorial tech lighting",
+        "bg": (6, 26, 22), "card": (12, 44, 37), "accent": (16, 185, 129), "text": (240, 253, 250), "muted": (153, 246, 228),
     },
     {
-        "name": "Warm Sand Terracotta",
-        "palette_prompt": "warm minimalist sand #FBF8F3 background, rich terracotta #D95D39 and deep charcoal accents, magazine editorial aesthetic",
-        "bg": (251, 248, 243), "card": (255, 255, 255), "accent": (217, 93, 57), "accent2": (41, 37, 36),
-        "text": (28, 25, 23), "muted": (120, 113, 108),
+        "name": "Royal Indigo",
+        "palette_prompt": "deep obsidian indigo #0F0E22 and luminous violet #A78BFA accents, futuristic editorial style",
+        "bg": (15, 14, 34), "card": (27, 24, 58), "accent": (167, 139, 250), "text": (248, 250, 252), "muted": (165, 180, 252),
     },
 ]
 
@@ -107,10 +96,9 @@ TRANSITIONS = ["push", "cover", "fade", "wipe"]
 XFADE_LIST = ["smoothleft", "fade", "slideleft", "wipeleft"]
 
 ANIM_PRESETS = [
-    {"preset_id": "10", "filter": "fade", "subtype": "0", "dur": "450"},
-    {"preset_id": "2",  "filter": "",     "subtype": "4", "dur": "500"},
-    {"preset_id": "1",  "filter": "",     "subtype": "8", "dur": "480"},
-    {"preset_id": "23", "filter": "",     "subtype": "1", "dur": "520"},
+    {"preset_id": "10", "filter": "fade", "subtype": "0", "dur": "420"},
+    {"preset_id": "2",  "filter": "",     "subtype": "4", "dur": "460"},
+    {"preset_id": "1",  "filter": "",     "subtype": "8", "dur": "440"},
 ]
 
 _REMBG_SESSION = None
@@ -143,9 +131,9 @@ def shape_for_matplotlib(text: str) -> str:
 
 def find_font(bold: bool = True) -> str:
     preferred = (
-        ["Tajawal-Bold.ttf", "Cairo-Bold.ttf", "NotoSansArabic-Bold.ttf", "Amiri-Bold.ttf", "DejaVuSans-Bold.ttf"]
+        ["Tajawal-Bold.ttf", "Cairo-Bold.ttf", "NotoSansArabic-Bold.ttf", "DejaVuSans-Bold.ttf"]
         if bold else
-        ["Tajawal-Regular.ttf", "Cairo-Regular.ttf", "NotoSansArabic-Regular.ttf", "Amiri-Regular.ttf", "DejaVuSans.ttf"]
+        ["Tajawal-Regular.ttf", "Cairo-Regular.ttf", "NotoSansArabic-Regular.ttf", "DejaVuSans.ttf"]
     )
     for pat in preferred:
         for base in (Path("/usr/share/fonts"), Path.home() / ".local/share/fonts"):
@@ -194,11 +182,7 @@ def tavily_search(query: str, max_results: int = 4, include_images: bool = False
         "include_answer": True,
         "include_images": include_images,
     }
-    req = urllib.request.Request(
-        "https://api.tavily.com/search",
-        data=json.dumps(payload).encode(),
-        headers=UA_HEADERS,
-    )
+    req = urllib.request.Request("https://api.tavily.com/search", data=json.dumps(payload).encode(), headers=UA_HEADERS)
     try:
         with urllib.request.urlopen(req, timeout=25) as res:
             data = json.loads(res.read().decode("utf-8", errors="ignore"))
@@ -237,16 +221,16 @@ def make_fullbleed_bg(src_img: Path, out_path: Path, dark_rgb: tuple, direction:
     r, g, b = dark_rgb
     if direction == "bottom":
         for y in range(1080):
-            alpha = int(60 + 180 * ((y / 1080) ** 1.4))
-            draw.line([(0, y), (1920, y)], fill=(r, g, b, min(235, alpha)))
+            alpha = int(95 + 150 * ((y / 1080) ** 1.25))
+            draw.line([(0, y), (1920, y)], fill=(r, g, b, min(240, alpha)))
     elif direction == "left":
         for x in range(1920):
-            alpha = int(225 * (1 - (x / 1920)) ** 1.2) + 35
-            draw.line([(x, 0), (x, 1080)], fill=(r, g, b, min(235, alpha)))
+            alpha = int(235 * (1 - (x / 1920)) ** 1.1) + 45
+            draw.line([(x, 0), (x, 1080)], fill=(r, g, b, min(242, alpha)))
     else:
         for x in range(1920):
-            alpha = int(225 * ((x / 1920) ** 1.2)) + 35
-            draw.line([(x, 0), (x, 1080)], fill=(r, g, b, min(235, alpha)))
+            alpha = int(235 * ((x / 1920) ** 1.1)) + 45
+            draw.line([(x, 0), (x, 1080)], fill=(r, g, b, min(242, alpha)))
     merged = Image.alpha_composite(im.convert("RGBA"), overlay).convert("RGB")
     merged.save(out_path, format="JPEG", quality=92)
     return out_path
@@ -273,7 +257,7 @@ def make_cutout_png(src_img: Path, out_path: Path) -> Path | None:
 
 def fetch_or_generate_photo(query: str, theme: dict, out_path: Path, prefer_real: bool = True) -> Path | None:
     if prefer_real and TAVILY_API_KEY and query:
-        _, _, imgs = tavily_search(f"{query} high resolution photography", max_results=3, include_images=True)
+        _, _, imgs = tavily_search(f"{query} cinematic high resolution photography", max_results=3, include_images=True)
         for u in imgs[:5]:
             got = download_valid_image(u, out_path)
             if got:
@@ -284,18 +268,10 @@ def fetch_or_generate_photo(query: str, theme: dict, out_path: Path, prefer_real
 # ================= محرك مجلس النماذج (6 مزوّدين) =================
 def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_patterns: tuple) -> str:
     try:
-        req = urllib.request.Request(
-            models_url,
-            headers={"Authorization": f"Bearer {api_key}", "User-Agent": UA_HEADERS["User-Agent"]},
-        )
+        req = urllib.request.Request(models_url, headers={"Authorization": f"Bearer {api_key}", "User-Agent": UA_HEADERS["User-Agent"]})
         with urllib.request.urlopen(req, timeout=15) as res:
             data = json.loads(res.read().decode("utf-8", errors="ignore"))
-        models = [
-            m["id"]
-            for m in data.get("data", [])
-            if m.get("id")
-            and not re.search(r"whisper|tts|guard|embed|moderation|audio|vision|rerank|reward|parse|cosmos", m["id"], re.I)
-        ]
+        models = [m["id"] for m in data.get("data", []) if m.get("id") and not re.search(r"whisper|tts|guard|embed|moderation|audio|vision|rerank|reward|parse|cosmos", m["id"], re.I)]
         for pattern in preferred_patterns:
             for m in models:
                 if re.search(pattern, m, re.I):
@@ -312,11 +288,7 @@ def call_openai_json(url: str, api_key: str, model: str, prompt: str, extra_head
     headers["Authorization"] = f"Bearer {api_key}"
     if extra_headers:
         headers.update(extra_headers)
-    payload = {
-        "model": model,
-        "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}],
-        "temperature": 0.65,
-    }
+    payload = {"model": model, "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}], "temperature": 0.65}
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as res:
         content = json.loads(res.read().decode("utf-8", errors="ignore"))["choices"][0]["message"]["content"]
@@ -326,29 +298,14 @@ def call_openai_json(url: str, api_key: str, model: str, prompt: str, extra_head
 def call_gemini_json(prompt: str) -> dict:
     model_name = "models/gemini-2.5-flash"
     try:
-        list_req = urllib.request.Request(
-            f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}",
-            headers={"User-Agent": UA_HEADERS["User-Agent"]},
-        )
+        list_req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", headers={"User-Agent": UA_HEADERS["User-Agent"]})
         with urllib.request.urlopen(list_req, timeout=20) as r:
             models = json.loads(r.read().decode()).get("models", [])
-        model_name = next(
-            (
-                m["name"] for m in models
-                if "generateContent" in (m.get("supportedGenerationMethods") or [])
-                and re.search(r"flash", m.get("name", ""), re.I)
-                and not re.search(r"tts|image|audio|embedding|live", m.get("name", ""), re.I)
-            ),
-            model_name,
-        )
+        model_name = next((m["name"] for m in models if "generateContent" in (m.get("supportedGenerationMethods") or []) and re.search(r"flash", m.get("name", ""), re.I) and not re.search(r"tts|image|audio|embedding|live", m.get("name", ""), re.I)), model_name)
     except Exception:
         pass
-
     url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={GEMINI_API_KEY}"
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"},
-    }
+    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json"}}
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=UA_HEADERS)
     with urllib.request.urlopen(req, timeout=90) as res:
         data = json.loads(res.read().decode("utf-8", errors="ignore"))
@@ -371,20 +328,9 @@ def ask_llm_json(prompt: str, order: tuple = ("gemini", "sambanova", "groq", "nv
                 m = pick_openai_model("https://integrate.api.nvidia.com/v1/models", NVIDIA_API_KEY, "meta/llama-3.3-70b-instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
                 return call_openai_json("https://integrate.api.nvidia.com/v1/chat/completions", NVIDIA_API_KEY, m, prompt)
             if provider == "openrouter" and OPENROUTER_API_KEY:
-                return call_openai_json(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    OPENROUTER_API_KEY,
-                    "openrouter/free",
-                    prompt,
-                    {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem PPTX Factory"},
-                )
+                return call_openai_json("https://openrouter.ai/api/v1/chat/completions", OPENROUTER_API_KEY, "openrouter/free", prompt, {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem PPTX Factory"})
             if provider == "cloudflare" and CF_API_TOKEN and CF_ACCOUNT_ID:
-                return call_openai_json(
-                    f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions",
-                    CF_API_TOKEN,
-                    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-                    prompt,
-                )
+                return call_openai_json(f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions", CF_API_TOKEN, "@cf/meta/llama-3.3-70b-instruct-fp8-fast", prompt)
         except Exception as e:
             errors.append(f"{provider}: {e}")
             print(f"[LLM_FALLBACK] {provider} failed: {e}")
@@ -396,9 +342,9 @@ def generate_cf_image(prompt: str, theme: dict, out_path: Path, isolated_object:
     if not (CF_API_TOKEN and CF_ACCOUNT_ID and prompt):
         return None
     if isolated_object:
-        full_prompt = f"single centered 3D editorial render of {prompt[:180]}, isolated on a pure solid white background, studio lighting, crisp edges, no text, no watermark"
+        full_prompt = f"single centered hyper-detailed 3D studio render of {prompt[:160]}, isolated on pure solid white background, dramatic rim lighting, crisp edges, no text, no shadow on floor"
     else:
-        full_prompt = f"cinematic wide editorial photograph of {prompt[:220]}, {theme['palette_prompt']}, dramatic lighting, ultra sharp, no text, no letters, no watermark"
+        full_prompt = f"cinematic wide editorial photograph of {prompt[:200]}, {theme['palette_prompt']}, dramatic lighting, ultra sharp, no text, no letters, no watermark"
     headers = {"Authorization": f"Bearer {CF_API_TOKEN}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
     for model in ("@cf/black-forest-labs/flux-1-schnell", "@cf/stabilityai/stable-diffusion-xl-base-1.0"):
         url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/{model}"
@@ -478,12 +424,7 @@ def agent_trend_scout(custom_topic: str, custom_lang: str, used_topics: list[str
     avoid = ", ".join(used_topics[-12:]) or "None"
 
     if custom_topic:
-        return {
-            "chosen_topic": custom_topic,
-            "language": lang,
-            "angle": "Cinematic editorial slide showcase",
-            "music_query": "lofi chill beat",
-        }
+        return {"chosen_topic": custom_topic, "language": lang, "angle": "Cinematic editorial slide showcase", "music_query": "lofi chill beat"}
 
     prompt = f"""You are a TikTok Growth & Competitor Analyst for a PowerPoint design studio in Algeria.
 Analyze these live trend & competitor findings:
@@ -493,7 +434,7 @@ Analyze these live trend & competitor findings:
 Target presentation language: {lang}
 Avoid repeating these topics: {avoid}
 
-Choose a SPECIFIC, visually rich university/business topic (e.g., SpaceX & Reusable Rockets, AI in Cardiology, Maritime Logistics, Renewable Energy Transition, FinTech in North Africa, Cybersecurity 2026).
+Choose a SPECIFIC, visually iconic university/business topic with a strong 3D visual object (e.g., SpaceX & Reusable Rockets, AI in Cardiology, Maritime Logistics, Renewable Energy Turbines, FinTech in Algeria, Cybersecurity 2026).
 Return strictly valid JSON:
 {{
   "chosen_topic": "Specific compelling topic in {lang}",
@@ -515,9 +456,9 @@ def agent_creative_director(trend_brief: dict, pages: int, last_theme_name: str 
     topic = trend_brief["chosen_topic"]
     theme = pick_non_repeating_theme(last_theme_name)
     research_facts, refs, _ = tavily_search(f"{topic} statistics 2025 2026 report", max_results=4)
-    content_slides_count = max(4, pages - 2)
+    content_slides_count = max(5, pages - 2)
 
-    prompt = f"""You are the Lead Presentation Designer & Copywriter at a top agency.
+    prompt = f"""You are the Lead Presentation Designer & Copywriter at a top agency in Algeria.
 Topic: {topic}
 Language: {lang}
 Visual Art Direction: {theme['name']}
@@ -528,25 +469,31 @@ Verified Facts & Real Numbers (use these, never invent fake stats):
 
 ANTI-AI WRITING RULES (STRICT):
 - Write like a sharp human strategist, NOT a chatbot.
-- NEVER use clichés like "تطور ملحوظ", "نموذج ريادي", "في ظل التطور المتسارع", "In today's fast-paced world".
-- Every card/bullet must be concrete and punchy (MAX 9 words per item).
+- NEVER leave any card `body` or `bullets` empty. Every card MUST have `title` (2-4 words) AND `body` (7-12 concrete words).
 - Every slide heading: MAX 5 words.
+- `hero_word`: ONE massive dramatic word (or 2 short words) in {lang} to sit BEHIND the 3D hero cutout on the cover (e.g. "SPACEX", "CARDIO", "الذكاء", "ENERGIE").
+- For `tiktok_caption`: clean natural Arabic/Algerian style (1-2 lines max), NO prices, invite DM ('تواصلوا معنا في الخاص للتفاصيل أو الطلب 📩'), 4 relevant hashtags including #الجزائر (NEVER mention other countries).
 
 Return strictly valid JSON:
 {{
+  "hero_word": "1-2 giant words for cover depth layer",
   "title": "Sharp modern title in {lang} (max 6 words)",
   "subtitle": "Concrete value subtitle in {lang} (max 10 words)",
   "language": "{lang}",
-  "cover_photo_query": "2-to-5 word English real photo search query for full-bleed cover (e.g. 'cargo ship ocean aerial' or 'modern hospital doctor')",
-  "hero_object_prompt": "Single iconic 3D object representing {topic} (e.g. 'anatomical glowing heart', 'space rocket', 'futuristic microchip')",
-  "tiktok_caption": "Short, clean Arabic/Darja TikTok caption (1-2 lines) WITHOUT prices. Invite DM ('تواصلوا معنا في الخاص للتفاصيل أو الطلب 📩'), plus 4 hashtags",
+  "cover_photo_query": "2-to-5 word English real photo search query for full-bleed cover",
+  "hero_object_prompt": "Single iconic 3D object representing {topic} (e.g. 'anatomical heart', 'space rocket', 'wind turbine', 'futuristic microchip')",
+  "tiktok_caption": "Clean Arabic TikTok caption for Algeria audience + DM call to action + 4 hashtags (#الجزائر #بوربوينت ...)",
   "slides": [
     {{
-      "layout": "morph_spotlight | full_bleed_hero | bento_grid | kpi_cards | chart | timeline | comparison_table | big_quote",
+      "layout": "morph_right | morph_left | morph_center_split | full_bleed_hero | kpi_floating | chart | timeline_clean | comparison_table | big_quote",
       "heading": "Max 5 words",
       "photo_query": "Short English real photo query (for full_bleed_hero)",
-      "cards": [{{"title": "3 words", "body": "max 9 words"}}, {{"title": "3 words", "body": "max 9 words"}}, {{"title": "3 words", "body": "max 9 words"}}],
-      "bullets": ["max 9 words", "max 9 words", "max 9 words"],
+      "cards": [
+        {{"title": "2-4 words", "body": "7-12 concrete words explaining this point clearly"}},
+        {{"title": "2-4 words", "body": "7-12 concrete words explaining this point clearly"}},
+        {{"title": "2-4 words", "body": "7-12 concrete words explaining this point clearly"}}
+      ],
+      "bullets": ["7-11 concrete words", "7-11 concrete words", "7-11 concrete words"],
       "kpis": [{{"value": "74%", "label": "short label"}}, {{"value": "3.2x", "label": "short label"}}, {{"value": "2026", "label": "short label"}}],
       "chart": {{"title": "Insight-driven short chart title", "labels": ["A", "B", "C", "D"], "values": [22, 48, 67, 89]}},
       "quote": {{"text": "Powerful 1-sentence key insight (max 15 words)", "author": "Short source or role"}},
@@ -554,7 +501,12 @@ Return strictly valid JSON:
     }}
   ]
 }}
-Generate exactly {content_slides_count} content slides. Include at least 2 `morph_spotlight` slides (so the cutout hero object morphs across slides) and at least 2 `full_bleed_hero` cinematic photo slides. NEVER repeat the same layout twice in a row."""
+CRITICAL STRUCTURE:
+- Slide 1 of `slides` MUST be `morph_right`
+- Slide 2 of `slides` MUST be `morph_left`
+- Slide 3 of `slides` MUST be `morph_center_split`
+- Remaining slides: mix `full_bleed_hero`, `kpi_floating`, `chart`, `timeline_clean`, `comparison_table`, `big_quote` (never repeating twice in a row).
+Generate exactly {content_slides_count} content slides."""
     plan = ask_llm_json(prompt, order=("gemini", "sambanova", "groq", "nvidia", "openrouter", "cloudflare"))
     plan["theme"] = theme
     plan["references"] = refs
@@ -566,17 +518,17 @@ Generate exactly {content_slides_count} content slides. Include at least 2 `morp
 def agent_council_critic(plan: dict) -> dict:
     if not (GROQ_API_KEY or NVIDIA_API_KEY or SAMBANOVA_API_KEY):
         return plan
-    editable = {k: plan.get(k) for k in ("title", "subtitle", "language", "cover_photo_query", "hero_object_prompt", "tiktok_caption", "slides")}
-    prompt = f"""You are a ruthless Presentation Editor & TikTok Growth Critic.
+    editable = {k: plan.get(k) for k in ("hero_word", "title", "subtitle", "language", "cover_photo_query", "hero_object_prompt", "tiktok_caption", "slides")}
+    prompt = f"""You are a strict Presentation Quality Editor for an Algerian PowerPoint studio.
 Review and polish this JSON slide deck plan:
 {json.dumps(editable, ensure_ascii=False)}
 
 STRICT RULES:
 1. Keep the EXACT JSON schema, keys, slide count, and language ({editable['language']}).
-2. Shorten any heading (>5 words) or bullet/card (>9 words) so slides look ultra-clean.
-3. For any `chart` slide, make sure `bullets` has 3 sharp short takeaways (never leave empty).
-4. Make `tiktok_caption` natural Arabic/Darja (1-2 lines + 4 hashtags), NO prices, invite DM ('تواصلوا معنا في الخاص للتفاصيل أو الطلب 📩').
-5. Ensure no two consecutive slides share the same `layout`.
+2. Keep slides[0].layout='morph_right', slides[1].layout='morph_left', slides[2].layout='morph_center_split'.
+3. CHECK EVERY CARD in every slide: if any card has an empty or too-short `body`, write a sharp 7-11 word concrete explanation in {editable['language']}.
+4. For any `chart` slide, make sure `bullets` has 3 sharp short takeaways.
+5. For `tiktok_caption`: clean natural Arabic/Algerian style (1-2 lines), NO prices, invite DM ('تواصلوا معنا في الخاص للتفاصيل أو الطلب 📩'), use #الجزائر and 3 topic hashtags (NEVER mention Morocco or other countries).
 Return ONLY the improved valid JSON object."""
     try:
         polished = ask_llm_json(prompt, order=("groq", "nvidia", "sambanova", "openrouter"))
@@ -591,15 +543,11 @@ Return ONLY the improved valid JSON object."""
     return plan
 
 
-# ================= الوكيل 2: Cinematic PPTX Designer (Full-Bleed + Cutout + Morph) =================
+# ================= الوكيل 2: Cinematic V3 PPTX Designer =================
 def add_slide_transition(slide, transition_name: str, use_morph: bool = False):
     if use_morph:
         p14_ns = "http://schemas.microsoft.com/office/powerpoint/2010/main"
-        xml = (
-            f'<p:transition {nsdecls("p")} xmlns:p14="{p14_ns}" spd="med">'
-            f'<p14:morph option="byObject"/>'
-            f'</p:transition>'
-        )
+        xml = f'<p:transition {nsdecls("p")} xmlns:p14="{p14_ns}" spd="med"><p14:morph option="byObject"/></p:transition>'
         slide._element.append(parse_xml(xml))
         return
     xml = f'<p:transition {nsdecls("p")} spd="med"><p:{transition_name}/></p:transition>'
@@ -614,7 +562,7 @@ def add_entrance_animations(slide, shape_ids: list[int], preset_idx: int = 0):
     cid = 3
     for i, spid in enumerate(shape_ids[:10]):
         node_type = "withEffect" if i == 0 else "afterEffect"
-        delay = 0 if i == 0 else 150
+        delay = 0 if i == 0 else 130
         anim_tag = (
             f'<p:animEffect transition="in" filter="{preset["filter"]}"><p:cBhvr><p:cTn id="{cid+4}" dur="{preset["dur"]}"/>'
             f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect>'
@@ -653,48 +601,18 @@ def set_rtl(paragraph, is_rtl: bool, center: bool = False):
 
 def fit_pt(text: str, base: int, max_c: int) -> int:
     if len(text) > max_c * 1.4:
-        return max(13, base - 6)
+        return max(14, base - 7)
     if len(text) > max_c:
-        return max(14, base - 3)
+        return max(15, base - 4)
     return base
 
 
-def add_rounded_card(slide, x, y, w, h, fill_rgb, border_rgb=None, shadow_rgb=None):
-    if shadow_rgb:
-        sh = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x + Inches(0.08), y + Inches(0.1), w, h)
-        sh.adjustments[0] = 0.08
-        sh.fill.solid()
-        sh.fill.fore_color.rgb = shadow_rgb
-        sh.line.fill.background()
-    shp = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, w, h)
-    shp.adjustments[0] = 0.08
-    shp.fill.solid()
-    shp.fill.fore_color.rgb = fill_rgb
-    if border_rgb:
-        shp.line.color.rgb = border_rgb
-        shp.line.width = Pt(1.2)
-    else:
-        shp.line.fill.background()
-    return shp
-
-
-def add_badge_circle(slide, x, y, size, text, fill_rgb, text_rgb):
-    dot = slide.shapes.add_shape(MSO_SHAPE.OVAL, x, y, size, size)
-    dot.fill.solid()
-    dot.fill.fore_color.rgb = fill_rgb
-    dot.line.fill.background()
-    tf = dot.text_frame
-    tf.word_wrap = False
-    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
-    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-    dp = tf.paragraphs[0]
-    dp.text = text
-    dp.font.name = "DejaVu Sans"
-    dp.font.size = Pt(15)
-    dp.font.bold = True
-    dp.font.color.rgb = text_rgb
-    dp.alignment = PP_ALIGN.CENTER
-    return dot
+def add_thin_line(slide, x, y, w, h, rgb):
+    ln = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x, y, w, h)
+    ln.fill.solid()
+    ln.fill.fore_color.rgb = rgb
+    ln.line.fill.background()
+    return ln
 
 
 def add_hero_picture(slide, img_path: Path, x, y, max_w, max_h):
@@ -705,8 +623,25 @@ def add_hero_picture(slide, img_path: Path, x, y, max_w, max_h):
         h = max_h
         w = max_h * ratio
     pic = slide.shapes.add_picture(str(img_path), x + (max_w - w) / 2, y + (max_h - h) / 2, width=w, height=h)
-    pic.name = "!!hero"  # يفعّل حركة الـ Morph التلقائية في PowerPoint
+    pic.name = "!!hero"  # يفعّل حركة الـ Morph التلقائية في PowerPoint عبر الشرائح المتتالية
     return pic
+
+
+def normalize_cards(sl: dict) -> list[dict]:
+    bullets = [str(b).strip() for b in (sl.get("bullets") or []) if str(b).strip()]
+    raw_cards = sl.get("cards") or []
+    clean = []
+    for i in range(3):
+        c = raw_cards[i] if i < len(raw_cards) and isinstance(raw_cards[i], dict) else {}
+        title = str(c.get("title", "")).strip()
+        body = str(c.get("body", "")).strip()
+        if not body and i < len(bullets):
+            body = bullets[i]
+        if not title and body:
+            title = " ".join(body.split()[:3])
+        if title or body:
+            clean.append({"title": title[:42], "body": body[:115]})
+    return clean
 
 
 def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
@@ -722,17 +657,17 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     txt_rgb = RGBColor(*theme["text"])
     mut_rgb = RGBColor(*theme["muted"])
     white_rgb = RGBColor(248, 250, 252)
-    shadow_rgb = RGBColor(max(0, theme["bg"][0] - 8), max(0, theme["bg"][1] - 8), max(0, theme["bg"][2] - 8))
+    ghost_rgb = RGBColor(min(255, theme["bg"][0] + 28), min(255, theme["bg"][1] + 28), min(255, theme["bg"][2] + 34))
     is_rtl = plan.get("language", "").lower().startswith("ar")
     font_name = "Tajawal" if is_rtl else "DejaVu Sans"
     trans = random.choice(TRANSITIONS)
 
-    # تجهيز العنصر البطل المقصوص (Cutout Hero Object) لاستخدامه في الـ Morph
+    # تجهيز العنصر البطل المقصوص (Cutout Hero Object)
     hero_raw = generate_cf_image(plan.get("hero_object_prompt", plan.get("title", "")), theme, work_dir / "hero_raw.png", isolated_object=True)
     hero_cutout = make_cutout_png(hero_raw, work_dir / "hero_cutout.png") if hero_raw and hero_raw.exists() else None
     hero_asset = hero_cutout if (hero_cutout and hero_cutout.exists()) else hero_raw
 
-    # 1) الغلاف السينمائي Full-Bleed
+    # 1) الشريحة 1 — الغلاف السينمائي (تأثير العمق: عنوان عملاق خلف العنصر المقصوص)
     s0 = prs.slides.add_slide(blank)
     s0.background.fill.solid()
     s0.background.fill.fore_color.rgb = bg_rgb
@@ -740,72 +675,173 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     anim_ids = []
 
     cover_raw = fetch_or_generate_photo(plan.get("cover_photo_query", plan.get("title", "")), theme, work_dir / "cover_raw.jpg", prefer_real=True)
-    is_fullbleed_cover = False
     if cover_raw and cover_raw.exists():
-        fb_cover = make_fullbleed_bg(cover_raw, work_dir / "cover_fb.jpg", (10, 14, 24), direction="bottom")
+        fb_cover = make_fullbleed_bg(cover_raw, work_dir / "cover_fb.jpg", theme["bg"], direction="bottom")
         s0.shapes.add_picture(str(fb_cover), Inches(0), Inches(0), width=Inches(13.333), height=Inches(7.5))
-        is_fullbleed_cover = True
 
-    cover_txt_rgb = white_rgb if is_fullbleed_cover else txt_rgb
-    cover_mut_rgb = RGBColor(215, 224, 238) if is_fullbleed_cover else mut_rgb
+    # الطبقة الخلفية: كلمة عملاقة خلف العنصر
+    hero_word = str(plan.get("hero_word") or str(plan.get("title", "")).split()[0]).upper()[:16]
+    gtb = s0.shapes.add_textbox(Inches(0.4), Inches(1.15), Inches(12.53), Inches(2.8))
+    gtf = gtb.text_frame
+    gtf.word_wrap = False
+    gp = gtf.paragraphs[0]
+    gp.text = hero_word
+    gp.font.name = font_name
+    gp.font.size = Pt(108 if len(hero_word) <= 8 else 78)
+    gp.font.bold = True
+    gp.font.color.rgb = RGBColor(235, 240, 250)
+    gp.alignment = PP_ALIGN.CENTER
 
+    # الطبقة الوسطى: العنصر المقصوص فوق الكلمة العملاقة (يعطي عمق ثلاثي الأبعاد)
     if hero_asset and hero_asset.exists():
-        hx_pos = Inches(0.8) if is_rtl else Inches(8.1)
-        hpic = add_hero_picture(s0, hero_asset, hx_pos, Inches(1.4), Inches(4.4), Inches(4.4))
+        hpic = add_hero_picture(s0, hero_asset, Inches(4.25), Inches(0.85), Inches(4.8), Inches(4.8))
         anim_ids.append(hpic.shape_id)
-        txt_x, txt_w = (Inches(5.5), Inches(7.0)) if is_rtl else (Inches(0.9), Inches(7.0))
-    else:
-        txt_x, txt_w = Inches(0.9), Inches(11.5)
 
-    tb = s0.shapes.add_textbox(txt_x, Inches(2.5), txt_w, Inches(3.8))
+    # الطبقة الأمامية السفلية: العنوان والسطر الفرعي
+    add_thin_line(s0, Inches(5.65), Inches(5.55), Inches(2.0), Inches(0.06), acc_rgb)
+    tb = s0.shapes.add_textbox(Inches(0.9), Inches(5.72), Inches(11.53), Inches(1.55))
     tf = tb.text_frame
     tf.word_wrap = True
-    t_txt = str(plan.get("title", "Presentation"))[:85]
+    t_txt = str(plan.get("title", "Presentation"))[:80]
     p = tf.paragraphs[0]
     p.text = t_txt
     p.font.name = font_name
-    p.font.size = Pt(fit_pt(t_txt, 48, 28))
+    p.font.size = Pt(fit_pt(t_txt, 32, 42))
     p.font.bold = True
-    p.font.color.rgb = cover_txt_rgb
-    set_rtl(p, is_rtl)
+    p.font.color.rgb = white_rgb
+    set_rtl(p, is_rtl, center=True)
 
     p2 = tf.add_paragraph()
-    p2.text = str(plan.get("subtitle", ""))[:110]
+    p2.text = str(plan.get("subtitle", ""))[:105]
     p2.font.name = font_name
-    p2.font.size = Pt(21)
-    p2.font.color.rgb = cover_mut_rgb
-    p2.space_before = Pt(18)
-    set_rtl(p2, is_rtl)
+    p2.font.size = Pt(17)
+    p2.font.color.rgb = mut_rgb
+    p2.space_before = Pt(6)
+    set_rtl(p2, is_rtl, center=True)
     anim_ids.append(tb.shape_id)
     add_entrance_animations(s0, anim_ids, preset_idx=0)
 
-    # 2) شرائح المحتوى
+    # 2) شرائح المحتوى (الشرائح 2-4 Morph متتالي + الباقي تخطيطات تحريرية عائمة)
     prev_layout = ""
-    morph_step = 0
     for idx, sl in enumerate(plan.get("slides", []), start=2):
         slide = prs.slides.add_slide(blank)
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = bg_rgb
-        layout = sl.get("layout", "bento_grid")
-        if layout == prev_layout:
-            layout = "bento_grid" if layout != "bento_grid" else "kpi_cards"
+        layout = sl.get("layout", "full_bleed_hero")
+        if idx == 2:
+            layout = "morph_right"
+        elif idx == 3:
+            layout = "morph_left"
+        elif idx == 4:
+            layout = "morph_center_split"
+        elif layout == prev_layout:
+            layout = "full_bleed_hero" if layout != "full_bleed_hero" else "kpi_floating"
         prev_layout = layout
 
-        use_morph = (layout == "morph_spotlight")
+        use_morph = layout.startswith("morph_")
         add_slide_transition(slide, trans, use_morph=use_morph)
         s_anim = []
 
-        cards = sl.get("cards") or [{"title": f"0{i+1}", "body": b} for i, b in enumerate((sl.get("bullets") or [])[:3])]
-        bullets = [str(b)[:100] for b in (sl.get("bullets") or [])[:3] if str(b).strip()]
+        cards = normalize_cards(sl)
+        bullets = [str(b).strip()[:100] for b in (sl.get("bullets") or []) if str(b).strip()][:3]
         h_txt = str(sl.get("heading", ""))[:60]
 
-        # تخطيط سينمائي 1: Full-Bleed Photo Hero
+        # ---- كوريغرافيا Morph: الشريحة 2 (يمين) والشريحة 3 (يسار) ----
+        if layout in ("morph_right", "morph_left") and hero_asset and hero_asset.exists():
+            hero_on_right = (layout == "morph_right")
+            hero_x = Inches(7.85) if hero_on_right else Inches(0.65)
+            txt_x = Inches(0.85) if hero_on_right else Inches(5.85)
+
+            add_hero_picture(slide, hero_asset, hero_x, Inches(1.25), Inches(4.75), Inches(4.9))
+            add_thin_line(slide, txt_x if not is_rtl else txt_x + Inches(5.1), Inches(0.95), Inches(1.5), Inches(0.07), acc_rgb)
+
+            htb = slide.shapes.add_textbox(txt_x, Inches(1.15), Inches(6.6), Inches(1.1))
+            htf = htb.text_frame
+            htf.word_wrap = True
+            hp = htf.paragraphs[0]
+            hp.text = h_txt
+            hp.font.name = font_name
+            hp.font.size = Pt(fit_pt(h_txt, 34, 28))
+            hp.font.bold = True
+            hp.font.color.rgb = txt_rgb
+            set_rtl(hp, is_rtl)
+            s_anim.append(htb.shape_id)
+
+            for c_i, item in enumerate(cards[:3]):
+                cy = Inches(2.55 + c_i * 1.48)
+                add_thin_line(slide, txt_x if not is_rtl else txt_x + Inches(6.5), cy + Inches(0.08), Inches(0.07), Inches(0.95), acc_rgb)
+                ix = txt_x + Inches(0.25) if not is_rtl else txt_x
+                ctb = slide.shapes.add_textbox(ix, cy, Inches(6.3), Inches(1.2))
+                ctf = ctb.text_frame
+                ctf.word_wrap = True
+                p1 = ctf.paragraphs[0]
+                p1.text = item["title"]
+                p1.font.name = font_name
+                p1.font.size = Pt(20)
+                p1.font.bold = True
+                p1.font.color.rgb = acc_rgb
+                set_rtl(p1, is_rtl)
+                if item["body"]:
+                    p2 = ctf.add_paragraph()
+                    p2.text = item["body"]
+                    p2.font.name = font_name
+                    p2.font.size = Pt(16)
+                    p2.font.color.rgb = mut_rgb
+                    p2.space_before = Pt(4)
+                    set_rtl(p2, is_rtl)
+                s_anim.append(ctb.shape_id)
+            add_entrance_animations(slide, s_anim, preset_idx=0)
+            continue
+
+        # ---- كوريغرافيا Morph: الشريحة 4 (العنصر أسفل الوسط + نص مقسوم يمين ويسار) ----
+        if layout == "morph_center_split" and hero_asset and hero_asset.exists():
+            add_hero_picture(slide, hero_asset, Inches(4.55), Inches(2.35), Inches(4.2), Inches(4.55))
+
+            htb = slide.shapes.add_textbox(Inches(0.9), Inches(0.65), Inches(11.53), Inches(1.1))
+            hp = htb.text_frame.paragraphs[0]
+            hp.text = h_txt
+            hp.font.name = font_name
+            hp.font.size = Pt(fit_pt(h_txt, 36, 32))
+            hp.font.bold = True
+            hp.font.color.rgb = txt_rgb
+            set_rtl(hp, is_rtl, center=True)
+            s_anim.append(htb.shape_id)
+
+            positions = [(Inches(0.75), Inches(2.45)), (Inches(9.15), Inches(2.45))]
+            for c_i, item in enumerate(cards[:2]):
+                px, py = positions[c_i]
+                add_thin_line(slide, px, py, Inches(3.4), Inches(0.05), acc_rgb)
+                ctb = slide.shapes.add_textbox(px, py + Inches(0.22), Inches(3.45), Inches(3.2))
+                ctf = ctb.text_frame
+                ctf.word_wrap = True
+                p1 = ctf.paragraphs[0]
+                p1.text = item["title"]
+                p1.font.name = font_name
+                p1.font.size = Pt(22)
+                p1.font.bold = True
+                p1.font.color.rgb = acc_rgb
+                set_rtl(p1, is_rtl)
+                if item["body"]:
+                    p2 = ctf.add_paragraph()
+                    p2.text = item["body"]
+                    p2.font.name = font_name
+                    p2.font.size = Pt(17)
+                    p2.font.color.rgb = txt_rgb
+                    p2.space_before = Pt(10)
+                    set_rtl(p2, is_rtl)
+                s_anim.append(ctb.shape_id)
+            add_entrance_animations(slide, s_anim, preset_idx=0)
+            continue
+
+        # ---- تخطيط Full-Bleed Photo Hero (بدون مربعات) ----
         if layout == "full_bleed_hero":
             raw_p = fetch_or_generate_photo(sl.get("photo_query", h_txt), theme, work_dir / f"fb_raw_{idx}.jpg", prefer_real=True)
             if raw_p and raw_p.exists():
-                fb_p = make_fullbleed_bg(raw_p, work_dir / f"fb_{idx}.jpg", (10, 14, 24), direction=("right" if is_rtl else "left"))
+                fb_p = make_fullbleed_bg(raw_p, work_dir / f"fb_{idx}.jpg", theme["bg"], direction=("right" if is_rtl else "left"))
                 slide.shapes.add_picture(str(fb_p), Inches(0), Inches(0), width=Inches(13.333), height=Inches(7.5))
-                tx = Inches(5.3) if is_rtl else Inches(0.85)
+                tx = Inches(5.2) if is_rtl else Inches(0.85)
+                add_thin_line(slide, tx if not is_rtl else Inches(11.0), Inches(1.05), Inches(1.4), Inches(0.08), acc_rgb)
+
                 htb = slide.shapes.add_textbox(tx, Inches(1.3), Inches(7.2), Inches(1.5))
                 htf = htb.text_frame
                 htf.word_wrap = True
@@ -818,147 +854,73 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                 set_rtl(hp, is_rtl)
                 s_anim.append(htb.shape_id)
 
-                btb = slide.shapes.add_textbox(tx, Inches(3.1), Inches(7.0), Inches(3.6))
+                btb = slide.shapes.add_textbox(tx, Inches(3.15), Inches(7.0), Inches(3.6))
                 btf = btb.text_frame
                 btf.word_wrap = True
-                items = bullets or [f"{c.get('title','')}: {c.get('body','')}" for c in cards[:3]]
+                items = bullets or [f"{c['title']}: {c['body']}" if c["body"] else c["title"] for c in cards[:3]]
                 for b_i, b in enumerate(items[:3]):
                     bp = btf.paragraphs[0] if b_i == 0 else btf.add_paragraph()
                     bp.text = f"▸  {str(b)[:95]}"
                     bp.font.name = font_name
                     bp.font.size = Pt(20)
                     bp.font.color.rgb = RGBColor(232, 238, 248)
-                    bp.space_after = Pt(20)
+                    bp.space_after = Pt(22)
                     set_rtl(bp, is_rtl)
                 s_anim.append(btb.shape_id)
                 add_entrance_animations(slide, s_anim, preset_idx=0)
                 continue
 
-        # تخطيط سينمائي 2: Morph Spotlight (عنصر مقصوص يتحرك بين الشرائح)
-        if layout == "morph_spotlight" and hero_asset and hero_asset.exists():
-            morph_step += 1
-            on_left = (morph_step % 2 == 1)
-            hero_x = Inches(0.8) if on_left else Inches(7.7)
-            txt_x = Inches(5.9) if on_left else Inches(0.8)
-            hpic = add_hero_picture(slide, hero_asset, hero_x, Inches(1.3), Inches(4.8), Inches(4.8))
-            s_anim.append(hpic.shape_id)
-
-            htb = slide.shapes.add_textbox(txt_x, Inches(1.1), Inches(6.6), Inches(1.2))
-            htf = htb.text_frame
-            htf.word_wrap = True
-            hp = htf.paragraphs[0]
-            hp.text = h_txt
-            hp.font.name = font_name
-            hp.font.size = Pt(fit_pt(h_txt, 34, 28))
-            hp.font.bold = True
-            hp.font.color.rgb = acc_rgb
-            set_rtl(hp, is_rtl)
-            s_anim.append(htb.shape_id)
-
-            for c_i, item in enumerate(cards[:3]):
-                cy = Inches(2.55 + c_i * 1.48)
-                c = add_rounded_card(slide, txt_x, cy, Inches(6.55), Inches(1.25), card_rgb, acc_rgb if c_i == 0 else None, shadow_rgb)
-                ctb = slide.shapes.add_textbox(txt_x + Inches(0.3), cy + Inches(0.18), Inches(5.95), Inches(0.95))
-                ctf = ctb.text_frame
-                ctf.word_wrap = True
-                p1 = ctf.paragraphs[0]
-                p1.text = f"{str(item.get('title',''))[:30]}  —  {str(item.get('body',''))[:75]}"
-                p1.font.name = font_name
-                p1.font.size = Pt(17)
-                p1.font.color.rgb = txt_rgb
-                set_rtl(p1, is_rtl)
-                s_anim.extend([c.shape_id, ctb.shape_id])
-            add_entrance_animations(slide, s_anim, preset_idx=1)
-            continue
-
-        # ترويسة الشرائح القياسية
-        num_x = Inches(11.8) if is_rtl else Inches(0.8)
-        nb = add_rounded_card(slide, num_x, Inches(0.5), Inches(0.75), Inches(0.58), acc_rgb)
-        nb.text_frame.vertical_anchor = MSO_ANCHOR.MIDDLE
-        np = nb.text_frame.paragraphs[0]
-        np.text = f"{idx:02d}"
-        np.font.name = "DejaVu Sans"
-        np.font.size = Pt(16)
-        np.font.bold = True
-        np.font.color.rgb = bg_rgb
-        np.alignment = PP_ALIGN.CENTER
-
-        hx = Inches(0.8) if is_rtl else Inches(1.75)
-        htb = slide.shapes.add_textbox(hx, Inches(0.45), Inches(10.8), Inches(0.75))
+        # ---- ترويسة الشرائح التحريرية (رقم خفيف + خط رفيع) ----
+        htb = slide.shapes.add_textbox(Inches(0.85), Inches(0.55), Inches(11.63), Inches(0.85))
         hp = htb.text_frame.paragraphs[0]
-        hp.text = h_txt
+        hp.text = f"{idx:02d}  /  {h_txt}" if not is_rtl else f"{h_txt}  /  {idx:02d}"
         hp.font.name = font_name
-        hp.font.size = Pt(fit_pt(h_txt, 28, 38))
+        hp.font.size = Pt(fit_pt(h_txt, 28, 36))
         hp.font.bold = True
         hp.font.color.rgb = txt_rgb
         set_rtl(hp, is_rtl)
+        add_thin_line(slide, Inches(0.85), Inches(1.42), Inches(11.63), Inches(0.03), ghost_rgb)
         s_anim.append(htb.shape_id)
 
         rendered = False
 
-        if layout == "bento_grid" and len(cards) >= 3:
-            hero_x = Inches(7.1) if is_rtl else Inches(0.8)
-            side_x = Inches(0.8) if is_rtl else Inches(6.55)
-            hc = add_rounded_card(slide, hero_x, Inches(1.65), Inches(5.45), Inches(5.05), card_rgb, acc_rgb, shadow_rgb)
-            ht = slide.shapes.add_textbox(hero_x + Inches(0.4), Inches(2.15), Inches(4.65), Inches(4.1))
-            htf = ht.text_frame
-            htf.word_wrap = True
-            hp1 = htf.paragraphs[0]
-            hp1.text = "01"
-            hp1.font.name = "DejaVu Sans"
-            hp1.font.size = Pt(34)
-            hp1.font.bold = True
-            hp1.font.color.rgb = acc_rgb
-            set_rtl(hp1, is_rtl)
-            hp2 = htf.add_paragraph()
-            hp2.text = str(cards[0].get("title", ""))[:40]
-            hp2.font.name = font_name
-            hp2.font.size = Pt(24)
-            hp2.font.bold = True
-            hp2.font.color.rgb = txt_rgb
-            hp2.space_before = Pt(14)
-            set_rtl(hp2, is_rtl)
-            hp3 = htf.add_paragraph()
-            hp3.text = str(cards[0].get("body", ""))[:110]
-            hp3.font.name = font_name
-            hp3.font.size = Pt(17)
-            hp3.font.color.rgb = mut_rgb
-            hp3.space_before = Pt(14)
-            set_rtl(hp3, is_rtl)
-            s_anim.extend([hc.shape_id, ht.shape_id])
+        # أرقام KPI ضخمة عائمة بدون مربعات ثقيلة
+        if layout == "kpi_floating" and sl.get("kpis"):
+            for k_i, kpi in enumerate(sl["kpis"][:3]):
+                cx = Inches(0.85 + k_i * 4.0)
+                add_thin_line(slide, cx + Inches(0.6), Inches(2.2), Inches(2.4), Inches(0.07), acc_rgb)
+                ktb = slide.shapes.add_textbox(cx, Inches(2.55), Inches(3.6), Inches(3.4))
+                ktf = ktb.text_frame
+                ktf.word_wrap = True
+                val_str = str(kpi.get("value", ""))[:12]
+                val_pt = 54 if len(val_str) <= 5 else (42 if len(val_str) <= 8 else 32)
+                vp = ktf.paragraphs[0]
+                vp.text = val_str
+                vp.font.name = "DejaVu Sans"
+                vp.font.size = Pt(val_pt)
+                vp.font.bold = True
+                vp.font.color.rgb = acc_rgb
+                vp.alignment = PP_ALIGN.CENTER
 
-            for j, item in enumerate(cards[1:3]):
-                cy = Inches(1.65 + j * 2.68)
-                sc = add_rounded_card(slide, side_x, cy, Inches(5.98), Inches(2.38), card_rgb, shadow_rgb=shadow_rgb)
-                st = slide.shapes.add_textbox(side_x + Inches(0.35), cy + Inches(0.28), Inches(5.28), Inches(1.85))
-                stf = st.text_frame
-                stf.word_wrap = True
-                sp1 = stf.paragraphs[0]
-                sp1.text = str(item.get("title", ""))[:40]
-                sp1.font.name = font_name
-                sp1.font.size = Pt(20)
-                sp1.font.bold = True
-                sp1.font.color.rgb = acc_rgb
-                set_rtl(sp1, is_rtl)
-                sp2 = stf.add_paragraph()
-                sp2.text = str(item.get("body", ""))[:100]
-                sp2.font.name = font_name
-                sp2.font.size = Pt(16)
-                sp2.font.color.rgb = txt_rgb
-                sp2.space_before = Pt(10)
-                set_rtl(sp2, is_rtl)
-                s_anim.extend([sc.shape_id, st.shape_id])
+                lp = ktf.add_paragraph()
+                lp.text = str(kpi.get("label", ""))[:45]
+                lp.font.name = font_name
+                lp.font.size = Pt(19)
+                lp.font.color.rgb = txt_rgb
+                lp.space_before = Pt(16)
+                set_rtl(lp, is_rtl, center=True)
+                s_anim.append(ktb.shape_id)
             rendered = True
 
         elif layout == "big_quote" and sl.get("quote") and sl["quote"].get("text"):
-            qc = add_rounded_card(slide, Inches(1.2), Inches(1.85), Inches(10.93), Inches(4.5), card_rgb, acc_rgb, shadow_rgb)
-            qtb = slide.shapes.add_textbox(Inches(1.7), Inches(2.15), Inches(9.93), Inches(3.9))
+            qtb = slide.shapes.add_textbox(Inches(1.2), Inches(2.0), Inches(10.93), Inches(4.4))
             qtf = qtb.text_frame
             qtf.word_wrap = True
+            qtf.vertical_anchor = MSO_ANCHOR.MIDDLE
             qm = qtf.paragraphs[0]
             qm.text = "“"
             qm.font.name = "DejaVu Sans"
-            qm.font.size = Pt(58)
+            qm.font.size = Pt(64)
             qm.font.bold = True
             qm.font.color.rgb = acc_rgb
             qm.alignment = PP_ALIGN.CENTER
@@ -967,7 +929,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             q_str = str(sl["quote"].get("text", ""))[:125]
             qt.text = q_str
             qt.font.name = font_name
-            qt.font.size = Pt(fit_pt(q_str, 28, 70))
+            qt.font.size = Pt(fit_pt(q_str, 30, 68))
             qt.font.bold = True
             qt.font.color.rgb = txt_rgb
             set_rtl(qt, is_rtl, center=True)
@@ -975,11 +937,11 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             qa = qtf.add_paragraph()
             qa.text = f"— {str(sl['quote'].get('author', '2026 Insight'))[:50]}"
             qa.font.name = font_name
-            qa.font.size = Pt(16)
+            qa.font.size = Pt(17)
             qa.font.color.rgb = acc_rgb
-            qa.space_before = Pt(18)
+            qa.space_before = Pt(20)
             set_rtl(qa, is_rtl, center=True)
-            s_anim.extend([qc.shape_id, qtb.shape_id])
+            s_anim.append(qtb.shape_id)
             rendered = True
 
         elif layout == "comparison_table" and sl.get("table") and sl["table"].get("rows"):
@@ -989,12 +951,13 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             if is_rtl:
                 headers = list(reversed(headers))
                 rows = [list(reversed(r[:3])) for r in rows]
-            table_shape = slide.shapes.add_table(len(rows) + 1, len(headers), Inches(0.8), Inches(1.75), Inches(11.73), Inches(4.8))
+            table_shape = slide.shapes.add_table(len(rows) + 1, len(headers), Inches(0.85), Inches(1.85), Inches(11.63), Inches(4.7))
             table = table_shape.table
             for c_i, h_val in enumerate(headers):
                 cell = table.cell(0, c_i)
                 cell.fill.solid()
                 cell.fill.fore_color.rgb = acc_rgb
+                cell.vertical_anchor = MSO_ANCHOR.MIDDLE
                 cp = cell.text_frame.paragraphs[0]
                 cp.text = str(h_val)[:28]
                 cp.font.name = font_name
@@ -1007,6 +970,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
                     cell = table.cell(r_i, c_i)
                     cell.fill.solid()
                     cell.fill.fore_color.rgb = card_rgb if r_i % 2 == 1 else bg_rgb
+                    cell.vertical_anchor = MSO_ANCHOR.MIDDLE
                     cp = cell.text_frame.paragraphs[0]
                     cp.text = str(r_vals[c_i] if c_i < len(r_vals) else "")[:34]
                     cp.font.name = font_name
@@ -1016,132 +980,78 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             s_anim.append(table_shape.shape_id)
             rendered = True
 
-        elif layout == "kpi_cards" and sl.get("kpis"):
-            for k_i, kpi in enumerate(sl["kpis"][:3]):
-                cx = Inches(0.8 + k_i * 4.05)
-                card = add_rounded_card(slide, cx, Inches(1.85), Inches(3.65), Inches(4.4), card_rgb, acc_rgb, shadow_rgb)
-                top_strip = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, cx + Inches(0.4), Inches(2.15), Inches(2.85), Inches(0.08))
-                top_strip.fill.solid()
-                top_strip.fill.fore_color.rgb = acc_rgb
-                top_strip.line.fill.background()
-
-                ktb = slide.shapes.add_textbox(cx + Inches(0.2), Inches(2.65), Inches(3.25), Inches(3.0))
-                ktf = ktb.text_frame
-                ktf.word_wrap = True
-                val_str = str(kpi.get("value", ""))[:12]
-                val_pt = 42 if len(val_str) <= 5 else (34 if len(val_str) <= 8 else 28)
-                vp = ktf.paragraphs[0]
-                vp.text = val_str
-                vp.font.name = "DejaVu Sans"
-                vp.font.size = Pt(val_pt)
-                vp.font.bold = True
-                vp.font.color.rgb = acc_rgb
-                vp.alignment = PP_ALIGN.CENTER
-
-                lp = ktf.add_paragraph()
-                lp.text = str(kpi.get("label", ""))[:45]
-                lp.font.name = font_name
-                lp.font.size = Pt(18)
-                lp.font.color.rgb = txt_rgb
-                lp.space_before = Pt(18)
-                set_rtl(lp, is_rtl, center=True)
-                s_anim.extend([card.shape_id, ktb.shape_id])
-            rendered = True
-
-        elif layout == "timeline" and cards:
-            bar_line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(1.5), Inches(2.55), Inches(10.3), Inches(0.06))
-            bar_line.fill.solid()
-            bar_line.fill.fore_color.rgb = acc_rgb
-            bar_line.line.fill.background()
-            ordered = list(reversed(cards[:3])) if is_rtl else cards[:3]
-            for i, item in enumerate(ordered):
-                cx = Inches(0.8 + i * 4.05)
-                step_num = (len(ordered) - i) if is_rtl else (i + 1)
-                dot = add_badge_circle(slide, cx + Inches(1.42), Inches(2.18), Inches(0.78), f"0{step_num}", acc_rgb, bg_rgb)
-
-                c = add_rounded_card(slide, cx, Inches(3.25), Inches(3.65), Inches(3.2), card_rgb, shadow_rgb=shadow_rgb)
-                ctb = slide.shapes.add_textbox(cx + Inches(0.25), Inches(3.5), Inches(3.15), Inches(2.7))
-                ctf = ctb.text_frame
-                ctf.word_wrap = True
-                p1 = ctf.paragraphs[0]
-                p1.text = str(item.get("title", ""))[:35]
-                p1.font.name = font_name
-                p1.font.size = Pt(20)
-                p1.font.bold = True
-                p1.font.color.rgb = acc_rgb
-                set_rtl(p1, is_rtl, center=True)
-
-                p2 = ctf.add_paragraph()
-                p2.text = str(item.get("body", ""))[:95]
-                p2.font.name = font_name
-                p2.font.size = Pt(16)
-                p2.font.color.rgb = txt_rgb
-                p2.space_before = Pt(12)
-                set_rtl(p2, is_rtl, center=True)
-                s_anim.extend([dot.shape_id, c.shape_id])
-            rendered = True
-
         elif layout == "chart" and sl.get("chart"):
             chart_img = generate_chart_image(sl["chart"], theme, work_dir / f"chart_{idx}.png")
             if chart_img and chart_img.exists():
                 if bullets:
-                    pic = slide.shapes.add_picture(str(chart_img), Inches(0.8), Inches(1.65), width=Inches(7.0), height=Inches(4.8))
+                    pic = slide.shapes.add_picture(str(chart_img), Inches(0.85), Inches(1.8), width=Inches(7.0), height=Inches(4.75))
                     s_anim.append(pic.shape_id)
-                    c = add_rounded_card(slide, Inches(8.05), Inches(1.65), Inches(4.48), Inches(4.8), card_rgb, shadow_rgb=shadow_rgb)
-                    btb = slide.shapes.add_textbox(Inches(8.3), Inches(2.0), Inches(4.0), Inches(4.2))
-                    s_anim.append(c.shape_id)
+                    add_thin_line(slide, Inches(8.15), Inches(2.0), Inches(0.05), Inches(4.2), acc_rgb)
+                    btb = slide.shapes.add_textbox(Inches(8.4), Inches(2.0), Inches(4.1), Inches(4.2))
                     btf = btb.text_frame
                     btf.word_wrap = True
+                    btf.vertical_anchor = MSO_ANCHOR.MIDDLE
                     for b_i, b in enumerate(bullets):
                         bp = btf.paragraphs[0] if b_i == 0 else btf.add_paragraph()
                         bp.text = f"▸  {b}"
                         bp.font.name = font_name
                         bp.font.size = Pt(fit_pt(b, 17, 55))
                         bp.font.color.rgb = txt_rgb
-                        bp.space_after = Pt(16)
+                        bp.space_after = Pt(20)
                         set_rtl(bp, is_rtl)
                     s_anim.append(btb.shape_id)
                 else:
-                    pic = slide.shapes.add_picture(str(chart_img), Inches(1.4), Inches(1.55), width=Inches(10.5), height=Inches(5.2))
+                    pic = slide.shapes.add_picture(str(chart_img), Inches(1.4), Inches(1.75), width=Inches(10.5), height=Inches(5.0))
                     s_anim.append(pic.shape_id)
                 rendered = True
 
+        # التخطيط الافتراضي / timeline_clean: أعمدة تحريرية عائمة بأرقام ضخمة بدون مربعات
         if not rendered:
-            for i, item in enumerate(cards[:3]):
-                cx = Inches(0.8 + i * 4.05)
-                c = add_rounded_card(slide, cx, Inches(1.75), Inches(3.65), Inches(4.75), card_rgb, shadow_rgb=shadow_rgb)
-                badge_x = cx + Inches(2.6) if is_rtl else cx + Inches(0.3)
-                dot = add_badge_circle(slide, badge_x, Inches(2.0), Inches(0.75), f"0{i+1}", acc_rgb, bg_rgb)
+            ordered = list(reversed(cards[:3])) if is_rtl else cards[:3]
+            for i, item in enumerate(ordered):
+                cx = Inches(0.85 + i * 4.0)
+                step_num = (len(ordered) - i) if is_rtl else (i + 1)
+                ntb = slide.shapes.add_textbox(cx, Inches(1.95), Inches(3.55), Inches(1.1))
+                np = ntb.text_frame.paragraphs[0]
+                np.text = f"0{step_num}"
+                np.font.name = "DejaVu Sans"
+                np.font.size = Pt(46)
+                np.font.bold = True
+                np.font.color.rgb = acc_rgb
+                set_rtl(np, is_rtl)
 
-                ctb = slide.shapes.add_textbox(cx + Inches(0.25), Inches(2.95), Inches(3.15), Inches(3.25))
+                add_thin_line(slide, cx, Inches(3.15), Inches(3.45), Inches(0.05), ghost_rgb)
+
+                ctb = slide.shapes.add_textbox(cx, Inches(3.4), Inches(3.55), Inches(3.1))
                 ctf = ctb.text_frame
                 ctf.word_wrap = True
                 p1 = ctf.paragraphs[0]
-                p1.text = str(item.get("title", ""))[:36]
+                p1.text = item["title"]
                 p1.font.name = font_name
-                p1.font.size = Pt(20)
+                p1.font.size = Pt(22)
                 p1.font.bold = True
-                p1.font.color.rgb = acc_rgb
+                p1.font.color.rgb = txt_rgb
                 set_rtl(p1, is_rtl)
 
-                p2 = ctf.add_paragraph()
-                p2.text = str(item.get("body", ""))[:100]
-                p2.font.name = font_name
-                p2.font.size = Pt(16)
-                p2.font.color.rgb = txt_rgb
-                p2.space_before = Pt(12)
-                set_rtl(p2, is_rtl)
-                s_anim.extend([dot.shape_id, c.shape_id, ctb.shape_id])
+                if item["body"]:
+                    p2 = ctf.add_paragraph()
+                    p2.text = item["body"]
+                    p2.font.name = font_name
+                    p2.font.size = Pt(17)
+                    p2.font.color.rgb = mut_rgb
+                    p2.space_before = Pt(12)
+                    set_rtl(p2, is_rtl)
+                s_anim.extend([ntb.shape_id, ctb.shape_id])
 
         add_entrance_animations(slide, s_anim, preset_idx=idx)
 
-    # 3) شريحة المراجع
+    # 3) شريحة المراجع النظيفة
     ref_slide = prs.slides.add_slide(blank)
     ref_slide.background.fill.solid()
     ref_slide.background.fill.fore_color.rgb = bg_rgb
     add_slide_transition(ref_slide, trans, use_morph=False)
 
-    rtb = ref_slide.shapes.add_textbox(Inches(0.8), Inches(0.6), Inches(11.7), Inches(0.8))
+    rtb = ref_slide.shapes.add_textbox(Inches(0.85), Inches(0.65), Inches(11.63), Inches(0.8))
     rp = rtb.text_frame.paragraphs[0]
     rp.text = "المصادر والمراجع" if is_rtl else "References & Sources"
     rp.font.name = font_name
@@ -1149,9 +1059,9 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
     rp.font.bold = True
     rp.font.color.rgb = acc_rgb
     set_rtl(rp, is_rtl)
+    add_thin_line(ref_slide, Inches(0.85), Inches(1.5), Inches(11.63), Inches(0.03), ghost_rgb)
 
-    rcard = add_rounded_card(ref_slide, Inches(0.8), Inches(1.6), Inches(11.7), Inches(5.1), card_rgb, shadow_rgb=shadow_rgb)
-    rlist = ref_slide.shapes.add_textbox(Inches(1.1), Inches(1.9), Inches(11.1), Inches(4.5))
+    rlist = ref_slide.shapes.add_textbox(Inches(0.85), Inches(1.85), Inches(11.63), Inches(4.9))
     rtf = rlist.text_frame
     rtf.word_wrap = True
     refs = plan.get("references") or ["Verified 2026 academic and market research reports."]
@@ -1160,10 +1070,10 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
         p = rtf.paragraphs[0] if i == 0 else rtf.add_paragraph()
         p.text = f"{i+1}. {parts[0]}"
         p.font.name = font_name
-        p.font.size = Pt(15)
+        p.font.size = Pt(16)
         p.font.bold = True
         p.font.color.rgb = txt_rgb
-        p.space_before = Pt(10 if i > 0 else 0)
+        p.space_before = Pt(12 if i > 0 else 0)
         if len(parts) > 1:
             pu = rtf.add_paragraph()
             pu.text = parts[1]
@@ -1172,12 +1082,12 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path) -> Path:
             pu.font.color.rgb = acc_rgb
             pu.space_after = Pt(6)
 
-    add_entrance_animations(ref_slide, [rcard.shape_id, rlist.shape_id], preset_idx=0)
+    add_entrance_animations(ref_slide, [rlist.shape_id], preset_idx=0)
     prs.save(str(out_pptx))
     return out_pptx
 
 
-# ================= الوكيل 3: Video Producer =================
+# ================= الوكيل 3: Video Producer (ثابت بدون Zoom + انتقالات سلسة) =================
 def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_slides: int, theme: dict, out_path: Path):
     canvas = Image.new("RGB", (1080, 1920), theme["bg"])
     draw = ImageDraw.Draw(canvas)
@@ -1205,11 +1115,7 @@ def fetch_auto_music(query: str, work_dir: Path) -> Path | None:
     fallback_mp3 = work_dir / "fallback_bgm.mp3"
     try:
         subprocess.run(
-            [
-                "ffmpeg", "-y", "-f", "lavfi", "-i",
-                "anoisesrc=d=30:c=pink:a=0.04,lowpass=f=450,highpass=f=80",
-                "-c:a", "libmp3lame", "-b:a", "128k", str(fallback_mp3),
-            ],
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", "anoisesrc=d=30:c=pink:a=0.04,lowpass=f=450,highpass=f=80", "-c:a", "libmp3lame", "-b:a", "128k", str(fallback_mp3)],
             check=True,
             timeout=25,
         )
@@ -1235,13 +1141,8 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
         tk_frame = work_dir / f"tk_{i:02d}.jpg"
         compose_tiktok_frame(img, i, len(imgs), plan["theme"], tk_frame)
         clip = work_dir / f"clip_{i:02d}.mp4"
-        zoom_expr = "min(zoom+0.0014,1.07)" if i % 2 == 0 else "if(eq(on,1),1.06,max(zoom-0.0012,1.0))"
         subprocess.run(
-            [
-                "ffmpeg", "-y", "-loop", "1", "-i", str(tk_frame),
-                "-vf", f"zoompan=z='{zoom_expr}':d={int(dur*30)}:s=1080x1920:fps=30,format=yuv420p",
-                "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip),
-            ],
+            ["ffmpeg", "-y", "-loop", "1", "-i", str(tk_frame), "-vf", "scale=1080:1920,fps=30,format=yuv420p", "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)],
             check=True,
         )
         clips.append(clip)
@@ -1269,12 +1170,7 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     track = fetch_auto_music(music_query, work_dir)
     if track and track.exists():
         subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", str(raw_mp4), "-i", str(track),
-                "-filter_complex", "[1:a]volume=0.45[a]",
-                "-map", "0:v", "-map", "[a]",
-                "-c:v", "copy", "-c:a", "aac", "-shortest", str(final_mp4),
-            ],
+            ["ffmpeg", "-y", "-i", str(raw_mp4), "-i", str(track), "-filter_complex", "[1:a]volume=0.45[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-shortest", str(final_mp4)],
             check=True,
         )
     else:
@@ -1282,18 +1178,14 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path) -> Path:
     return final_mp4
 
 
-# ================= الوكيل 4: النشر التلقائي على TikTok عبر Zernio API =================
+# ================= الوكيل 4: النشر التلقائي على TikTok عبر Zernio API (Presign + PUT) =================
 def get_zernio_tiktok_account_id() -> str:
     if ZERNIO_ACCOUNT_ID:
         return ZERNIO_ACCOUNT_ID
     try:
-        req = urllib.request.Request(
-            f"{ZERNIO_BASE_URL}/accounts",
-            headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "User-Agent": "Mozilla/5.0"},
-        )
+        req = urllib.request.Request(f"{ZERNIO_BASE_URL}/accounts", headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=25) as res:
             raw = res.read().decode("utf-8", errors="ignore")
-            print("[ZERNIO_ACCOUNTS_RAW]", raw[:600])
             data = json.loads(raw)
         accounts = data if isinstance(data, list) else (data.get("accounts") or data.get("data") or [])
         for acc in accounts:
@@ -1314,36 +1206,29 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
     if not account_id:
         return "لم يتم العثور على حساب TikTok مرتبط في Zernio"
     try:
-        media_url = ""
-        last_upload_out = ""
-        for ep in (f"{ZERNIO_BASE_URL}/media", f"{ZERNIO_BASE_URL}/media/upload", f"{ZERNIO_BASE_URL}/media/presign"):
-            upload_out = subprocess.check_output(
-                [
-                    "curl", "-sSL", "-w", "\nHTTP:%{http_code}", "-X", "POST", ep,
-                    "-H", f"Authorization: Bearer {ZERNIO_API_KEY}",
-                    "-F", f"file=@{mp4_path}",
-                ],
-                text=True,
-                timeout=60,
-            )
-            print(f"[ZERNIO_UPLOAD {ep}]", upload_out[:300])
-            last_upload_out = upload_out
-            body_only = upload_out.rsplit("\nHTTP:", 1)[0]
-            try:
-                u_json = json.loads(body_only)
-                media_url = (
-                    u_json.get("url")
-                    or (u_json.get("media") or {}).get("url")
-                    or (u_json.get("data") or {}).get("url")
-                    or ""
-                )
-                if media_url:
-                    break
-            except Exception:
-                continue
+        presign_payload = json.dumps({"filename": mp4_path.name, "contentType": "video/mp4"}).encode()
+        req_pre = urllib.request.Request(
+            f"{ZERNIO_BASE_URL}/media/presign",
+            data=presign_payload,
+            headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req_pre, timeout=30) as res:
+            pre_data = json.loads(res.read().decode("utf-8", errors="ignore"))
 
-        if not media_url:
-            return f"فشل رفع الفيديو: {last_upload_out[:180]}"
+        upload_url = pre_data.get("uploadUrl") or pre_data.get("presignedUrl") or (pre_data.get("data") or {}).get("uploadUrl")
+        media_url = pre_data.get("publicUrl") or pre_data.get("url") or pre_data.get("fileUrl") or (pre_data.get("data") or {}).get("publicUrl")
+
+        if not upload_url or not media_url:
+            return f"فشل Presign: {str(pre_data)[:180]}"
+
+        put_res = subprocess.check_output(
+            ["curl", "-sSL", "-w", "\nHTTP:%{http_code}", "-X", "PUT", "-H", "Content-Type: video/mp4", "--data-binary", f"@{mp4_path}", upload_url],
+            text=True,
+            timeout=90,
+        )
+        if "HTTP:200" not in put_res and "HTTP:201" not in put_res and "HTTP:204" not in put_res:
+            return f"فشل رفع PUT: {put_res[-120:]}"
 
         payload = {
             "content": caption[:2000],
@@ -1356,11 +1241,7 @@ def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
         req = urllib.request.Request(
             f"{ZERNIO_BASE_URL}/posts",
             data=json.dumps(payload).encode(),
-            headers={
-                "Authorization": f"Bearer {ZERNIO_API_KEY}",
-                "Content-Type": "application/json",
-                "User-Agent": "Mozilla/5.0",
-            },
+            headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=45) as res:
@@ -1463,7 +1344,7 @@ def main():
     post_status = auto_post_tiktok_zernio(mp4_path, plan.get("tiktok_caption", ""))
 
     caption = (
-        f"🎬 فيديو TikTok سينمائي V2 ({plan['language']} | {plan['theme']['name']})\n"
+        f"🎬 فيديو TikTok سينمائي V3 ({plan['language']} | {plan['theme']['name']})\n"
         f"📌 العنوان: {plan['title']}\n"
         f"📡 حالة النشر على TikTok: {post_status}\n\n"
         f"📝 وصف النشر:\n{plan.get('tiktok_caption', '')}\n"
@@ -1471,7 +1352,7 @@ def main():
         f"💳 BaridiMob RIP: {BARIDIMOB_RIP}"
     )
     tg_send_file("sendVideo", "video", mp4_path, caption)
-    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت السينمائي + Morph ({args.pages} شرائح) — السعر للعميل: {calculate_price_da(args.pages)} دج")
+    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت السينمائي V3 + Morph ({args.pages} شرائح) — السعر للعميل: {calculate_price_da(args.pages)} دج")
 
     log["projects"].append({
         "date": today_str(),
