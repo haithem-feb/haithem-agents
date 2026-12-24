@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>طلب عرض PowerPoint احترافي</title>
+  <style>
+    body { font-family: Tahoma, Arial, sans-serif; background: #f5f5f5; color: #111; margin: 0; padding: 20px; }
+    .card { max-width: 480px; margin: 0 auto; background: #fff; padding: 24px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
+    h2 { margin-top: 0; font-size: 20px; text-align: center; }
+    label { display: block; margin-top: 14px; font-weight: bold; font-size: 14px; }
+    input, select, textarea { width: 100%; padding: 10px; margin-top: 6px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
+    .price-box { background: #111; color: #fff; padding: 14px; border-radius: 8px; margin-top: 18px; text-align: center; }
+    .rip-box { background: #f0f0f0; padding: 12px; border-radius: 6px; margin-top: 12px; font-size: 13px; text-align: center; direction: ltr; }
+    button { width: 100%; margin-top: 18px; padding: 12px; background: #111; color: #fff; border: none; border-radius: 6px; font-size: 16px; cursor: pointer; }
+    button:disabled { background: #777; }
+    #status { margin-top: 14px; text-align: center; font-weight: bold; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>طلب عرض PowerPoint احترافي</h2>
+    <form id="orderForm">
+      <label>موضوع العرض</label>
+      <input type="text" id="topic" required placeholder="مثال: الذكاء الاصطناعي في التعليم" />
+
+      <label>اللغة</label>
+      <select id="language">
+        <option value="العربية">العربية</option>
+        <option value="الفرنسية">الفرنسية</option>
+        <option value="الإنجليزية">الإنجليزية</option>
+      </select>
+
+      <label>عدد الشرائح</label>
+      <input type="number" id="pages" min="5" max="60" value="10" required />
+
+      <label>ملاحظات إضافية (اختياري)</label>
+      <textarea id="notes" rows="2" placeholder="اسم الجامعة، نقاط مهمة..."></textarea>
+
+      <label>رقم الهاتف أو حساب تيليغرام / إنستغرام للتسليم</label>
+      <input type="text" id="contact" required placeholder="مثال: 0550... أو @username" />
+
+      <div class="price-box">
+        السعر الإجمالي: <span id="priceDisplay">1000</span> دج
+      </div>
+
+      <div class="rip-box">
+        <strong>BaridiMob RIP:</strong><br />
+        00799999002910315844
+      </div>
+
+      <label>رفع صورة وصل الدفع (BaridiMob)</label>
+      <input type="file" id="receipt" accept="image/*" required />
+
+      <button type="submit" id="submitBtn">تأكيد وإرسال الطلب</button>
+      <div id="status"></div>
+    </form>
+  </div>
+
+  <script>
+    const WORKER_ORDER_URL = "https://YOUR-WORKER.workers.dev/web-order";
+
+    const pagesInput = document.getElementById("pages");
+    const priceDisplay = document.getElementById("priceDisplay");
+
+    function calcPrice(n) {
+      const p = Math.max(1, Number(n) || 10);
+      return p <= 10 ? 1000 : 1000 + Math.ceil((p - 10) / 5) * 200;
+    }
+
+    pagesInput.addEventListener("input", () => {
+      priceDisplay.textContent = calcPrice(pagesInput.value);
+    });
+
+    document.getElementById("orderForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("submitBtn");
+      const status = document.getElementById("status");
+      btn.disabled = true;
+      status.textContent = "جاري إرسال الطلب...";
+
+      try {
+        const file = document.getElementById("receipt").files[0];
+        const base64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result.split(",")[1]);
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+
+        const payload = {
+          topic: document.getElementById("topic").value.trim(),
+          language: document.getElementById("language").value,
+          pages: Number(pagesInput.value),
+          price: calcPrice(pagesInput.value),
+          notes: document.getElementById("notes").value.trim(),
+          contact: document.getElementById("contact").value.trim(),
+          receipt_base64: base64,
+          receipt_mime: file.type || "image/jpeg",
+        };
+
+        const res = await fetch(WORKER_ORDER_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        const data = await res.json();
+        if (data.ok) {
+          status.style.color = "green";
+          status.textContent = "تم استلام طلبك بنجاح! سنتواصل معك قريباً لتسليم العرض.";
+          e.target.reset();
+          priceDisplay.textContent = "1000";
+        } else {
+          throw new Error(data.error || "فشل الإرسال");
+        }
+      } catch (err) {
+        status.style.color = "red";
+        status.textContent = "حدث خطأ أثناء الإرسال، حاول مرة أخرى.";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
