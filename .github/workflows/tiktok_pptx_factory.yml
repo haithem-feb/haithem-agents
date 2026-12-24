@@ -2,7 +2,7 @@ name: TikTok PPTX Autonomous Factory
 
 on:
   schedule:
-    - cron: "17 9,15 * * *"   # 10:17 صباحاً و 16:17 مساءً بتوقيت الجزائر
+    - cron: "17 9,15 * * *"   # 10:17 صباحاً و 16:17 مساءً بتوقيت الجزائر (UTC+1)
     - cron: "17 21 * * *"     # 22:17 مساءً التقرير اليومي
   workflow_dispatch:
     inputs:
