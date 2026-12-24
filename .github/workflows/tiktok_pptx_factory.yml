@@ -114,6 +114,7 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           PPTX_TEMPLATES_DIR: "assets"
+          CREATIVE_FREEDOM: "true"
           CUSTOM_STYLE: ${{ github.event.inputs.style }}
           CUSTOM_OUTLINE: ${{ github.event.inputs.outline }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
@@ -155,11 +156,11 @@ jobs:
             --template "${{ github.event.inputs.template }}" \
             --order-id "${{ github.event.inputs.order_id }}"
 
-      - name: Commit Studio Log
+      - name: Commit Studio Log & Memory
         run: |
           git config user.name "Haithem AI Studio"
           git config user.email "bot@haithem-agents.local"
-          git add pptx_studio/studio_log.json || true
-          git diff --cached --quiet || git commit -m "chore: update pptx studio log"
+          git add pptx_studio/studio_log.json pptx_studio/performance_memory.json skills/auto || true
+          git diff --cached --quiet || git commit -m "chore: update pptx studio log and evolution memory"
           git pull --rebase --autostash || true
           git push || true
