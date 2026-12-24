@@ -246,6 +246,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20261223_2044/presentation_20261223_2044.pptx",
       "video": "pptx_studio/run_20261223_2044/presentation_20261223_2044_tiktok.mp4"
+    },
+    {
+      "date": "2026-12-24",
+      "created_at": "2026-12-24T16:35:55Z",
+      "title": "Anatomie 3D Pile à Combustible",
+      "language": "French",
+      "theme": "Apple Dark Cyan",
+      "template": "creative_v6_5",
+      "music": "track3.mp3",
+      "slides_count": 10,
+      "qa_status": "Approved on build",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "https://docs.google.com/presentation/d/1wplrKKL3LyZHCu8qvuwpEeXWopAUqj9X/edit?usp=drivesdk&ouid=101198029227829390894&rtpof=true&sd=true",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20261224_1633/presentation_20261224_1633.pptx",
+      "video": "pptx_studio/run_20261224_1633/presentation_20261224_1633_tiktok.mp4"
     }
   ],
   "orders": []
