@@ -705,7 +705,7 @@ def _invoke_provider(provider: str, prompt: str) -> dict:
         )
     if provider == "cloudflare" and CF_API_TOKEN and CF_ACCOUNT_ID:
         return call_openai_json(
-            f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/v1/chat/completions",
+            f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/v1/chat/completions",
             CF_API_TOKEN,
             "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
             prompt,
@@ -887,7 +887,7 @@ Return strictly valid JSON:
   "language": "{lang}",
   "cover_photo_query": "2-to-5 word English real photo search query for cover",
   "hero_object_prompt": "Single concrete dark/colorful physical 3D object representing {topic} (avoid abstract glowing orbs)",
-  "tiktok_caption": "Clean caption in {lang} (1-2 lines), NO prices, invite DM, 4 hashtags separated by single spaces (e.g. #Tag1 #Tag2 #Tag3 #الجزائر) including #الجزائر (NEVER mention other countries)",
+  "tiktok_caption": "Clean caption in {lang} (1-2 lines), NO prices, invite viewers to click the link in bio to order, 4 hashtags separated by single spaces (e.g. #Tag1 #Tag2 #Tag3 #الجزائر) including #الجزائر (NEVER mention other countries)",
   "chapters": [
     {{
       "chapter_num": 1,
@@ -1259,14 +1259,14 @@ def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset
     # 6) شريحة الختام (Slide 30)
     if has_closing:
         s_end = slides[-1]
-        set_speaker_notes(s_end, "Thank you for watching. Contact us for custom presentations.")
+        set_speaker_notes(s_end, "Thank you for watching. Order your custom presentation via the link in bio.")
         t_end = _find_shape_ci(s_end, "TITLE")
         sub_end = _find_shape_ci(s_end, "SUBTITLE")
         f_end = _find_shape_ci(s_end, "FOOTER")
         if t_end:
             _set_text_keep_style(t_end, "شكراً لحسن المتابعة" if is_rtl else "Thank You", is_rtl=is_rtl)
         if sub_end:
-            _set_text_keep_style(sub_end, "للطلب أو التفاصيل تواصلوا معنا في الخاص" if is_rtl else "DM us for custom presentations", is_rtl=is_rtl)
+            _set_text_keep_style(sub_end, "للطلب انقر على الرابط في البايو" if is_rtl else "Order via the link in bio", is_rtl=is_rtl)
         if f_end:
             _set_text_keep_style(f_end, smart_truncate(WHATSAPP_LINK, 55), is_rtl=is_rtl)
 
@@ -1891,15 +1891,15 @@ def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_frames: int
     if lang_l.startswith("fr"):
         hook_txt = "Présentation PowerPoint Pro"
         sub_txt = f"{deck_slides_count} diapositives  •  {theme['name']}"
-        cta_txt = "Commande & infos en DM"
+        cta_txt = "Commande via le lien en bio"
     elif lang_l.startswith("en"):
         hook_txt = "Pro PowerPoint Showcase"
         sub_txt = f"{deck_slides_count} slides  •  {theme['name']}"
-        cta_txt = "Order or details via DM"
+        cta_txt = "Order via the link in bio"
     else:
         hook_txt = "تصميم عرض PowerPoint احترافي"
         sub_txt = f"{deck_slides_count} شريحة  •  {theme['name']}"
-        cta_txt = "للطلب أو التفاصيل تواصلوا معنا في الخاص"
+        cta_txt = "للطلب انقر على الرابط في البايو"
 
     f_hook = load_pil_font(50, bold=True)
     f_sub = load_pil_font(30, bold=False)
@@ -2384,6 +2384,19 @@ def main():
 
     log_step("[6/6] Publishing to TikTok & sending to Telegram...")
     clean_caption = _fix_hashtag_spacing(plan.get("tiktok_caption", ""))
+    lang_l = str(plan.get("language", "Arabic")).lower()
+    if lang_l.startswith("fr"):
+        bio_cta = "📌 Pour commander votre présentation pro, cliquez sur le lien en bio 👇"
+        has_cta = "bio" in clean_caption.lower()
+    elif lang_l.startswith("en"):
+        bio_cta = "📌 To order a custom pro presentation, click the link in bio 👇"
+        has_cta = "bio" in clean_caption.lower()
+    else:
+        bio_cta = "📌 لطلب عرض PowerPoint احترافي مخصص، انقر على الرابط في البايو 👇"
+        has_cta = "البايو" in clean_caption
+
+    if not has_cta:
+        clean_caption = f"{bio_cta}\n\n{clean_caption}".strip()
     plan["tiktok_caption"] = clean_caption
     post_status = auto_post_tiktok_zernio(mp4_path, clean_caption)
     log_step(f"[6/6] TikTok status: {post_status}")
