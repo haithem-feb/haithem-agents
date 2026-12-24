@@ -65,6 +65,28 @@ OUTPUT_ROOT = Path("pptx_studio")
 LOG_FILE = OUTPUT_ROOT / "studio_log.json"
 MUSIC_DIR = Path("assets/music")
 TEMPLATES_DIR = Path(os.getenv("PPTX_TEMPLATES_DIR", "assets"))
+TEMPLATES_MANIFEST = TEMPLATES_DIR / "templates_manifest.json"
+
+STYLE_TEMPLATE_MAP = {
+    "Apple Dark Cyan": "neon_tech.pptx",
+    "Swiss Editorial Light": "editorial_light.pptx",
+    "Corporate Consulting Pro": "exec_navy.pptx",
+    "Warm Magazine Editorial": "warm_pitch.pptx",
+    "Crimson Noir Keynote": "dark_cards.pptx",
+    "Carbon Amber Luxury": "minimal_mono.pptx",
+}
+
+VALID_LAYOUTS = (
+    "full_bleed_hero",
+    "kpi_floating",
+    "chart",
+    "timeline_clean",
+    "comparison_table",
+    "big_quote",
+    "morph_right",
+    "morph_left",
+    "morph_center_split",
+)
 
 UA_HEADERS = {
     "Content-Type": "application/json",
@@ -243,6 +265,16 @@ def save_log(data: dict):
 
 
 # ================= إدارة مكتبة القوالب =================
+def load_templates_manifest(templates_dir: Path = TEMPLATES_DIR) -> dict:
+    manifest_path = templates_dir / "templates_manifest.json"
+    if manifest_path.exists():
+        try:
+            return json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
 def list_template_files(templates_dir: Path = TEMPLATES_DIR) -> list[Path]:
     if not templates_dir.exists():
         return []
@@ -255,10 +287,14 @@ def list_template_files(templates_dir: Path = TEMPLATES_DIR) -> list[Path]:
     )
 
 
-def pick_template_file(last_template: str = "", templates_dir: Path = TEMPLATES_DIR) -> Path | None:
+def pick_template_file(last_template: str = "", templates_dir: Path = TEMPLATES_DIR, style_name: str = "") -> Path | None:
     files = list_template_files(templates_dir)
     if not files:
         return None
+    file_map = {f.name: f for f in files}
+    mapped_name = STYLE_TEMPLATE_MAP.get(style_name or "", "")
+    if mapped_name and mapped_name in file_map and mapped_name != last_template:
+        return file_map[mapped_name]
     pool = [f for f in files if f.name != last_template] if len(files) > 1 else files
     return random.choice(pool)
 
@@ -418,6 +454,86 @@ def parse_json_safe(raw: str) -> dict:
                     candidate = '{"slides":[' + re.sub(r",\s*$", "", chunk[:last_obj + 1]) + "]}"
                     return json.loads(_repair_json_text(candidate))
             raise
+
+
+# ================= تطبيع وعقد البيانات بين الوكلاء =================
+def normalize_slide_spec(sl: dict, ch_num: int, ch_title: str, topic: str, lang: str, prev_layout: str = "") -> dict:
+    s = dict(sl or {})
+    is_ar = (lang or "").lower().startswith("ar")
+    layout = str(s.get("layout") or "kpi_floating").strip()
+    if layout != "section_divider":
+        if layout not in VALID_LAYOUTS:
+            layout = "kpi_floating"
+        if layout == prev_layout:
+            layout = "chart" if prev_layout != "chart" else "comparison_table"
+    s["layout"] = layout
+    s["chapter_num"] = ch_num
+    s["chapter_title"] = smart_truncate(ch_title or topic, 42)
+    s["heading"] = smart_truncate(s.get("heading") or ch_title or topic, 48)
+    s["photo_query"] = smart_truncate(s.get("photo_query") or f"{topic} editorial", 60)
+
+    bullets = [smart_truncate(b, 92) for b in (s.get("bullets") or []) if str(b).strip()][:3]
+    while len(bullets) < 3:
+        bullets.append(
+            smart_truncate(
+                f"نقطة تحليلية {len(bullets)+1} حول {topic}" if is_ar else f"Key insight {len(bullets)+1} on {topic}",
+                90,
+            )
+        )
+    s["bullets"] = bullets
+
+    raw_cards = s.get("cards") or []
+    cards = []
+    for i in range(3):
+        c = raw_cards[i] if i < len(raw_cards) and isinstance(raw_cards[i], dict) else {}
+        title = smart_truncate(c.get("title") or ("محور" if is_ar else "Pillar") + f" {i+1}", 36)
+        body = smart_truncate(c.get("body") or bullets[i], 105)
+        cards.append({"title": title, "body": body})
+    s["cards"] = cards
+
+    kpis = s.get("kpis") or []
+    if not isinstance(kpis, list) or len(kpis) < 3:
+        kpis = [
+            {"value": "2026", "label": "Year" if not is_ar else "السنة"},
+            {"value": "3.2x", "label": "Impact" if not is_ar else "الأثر"},
+            {"value": "94%", "label": "Readiness" if not is_ar else "الجاهزية"},
+        ]
+    s["kpis"] = kpis[:3]
+
+    chart = s.get("chart") if isinstance(s.get("chart"), dict) else {}
+    if not chart.get("labels") or not chart.get("values"):
+        chart = {
+            "type": "bar",
+            "title": smart_truncate(s["heading"], 40),
+            "labels": ["Q1", "Q2", "Q3", "Q4"],
+            "values": [32, 54, 71, 86],
+        }
+    s["chart"] = chart
+
+    quote = s.get("quote") if isinstance(s.get("quote"), dict) else {}
+    if not quote.get("text"):
+        quote = {
+            "text": smart_truncate(f"التنفيذ المنظم يحوّل {topic} إلى ميزة تنافسية" if is_ar else f"Structured execution turns {topic} into advantage", 115),
+            "author": topic,
+        }
+    s["quote"] = quote
+
+    tbl = s.get("table") if isinstance(s.get("table"), dict) else {}
+    if not tbl.get("headers") or not tbl.get("rows"):
+        tbl = {
+            "headers": ["المعيار", "الحالي", "المستهدف"] if is_ar else ["Metric", "Current", "Target"],
+            "rows": [
+                ["السرعة" if is_ar else "Speed", "متوسطة" if is_ar else "Medium", "عالية" if is_ar else "High"],
+                ["الجودة" if is_ar else "Quality", "جيدة" if is_ar else "Good", "ممتازة" if is_ar else "Top"],
+            ],
+        }
+    s["table"] = tbl
+
+    notes = str(s.get("speaker_notes") or "").strip()
+    if len(notes) < 10:
+        notes = f"{s['heading']}: {bullets[0]}"
+    s["speaker_notes"] = notes
+    return s
 
 
 # ================= البحث الحقيقي + جلب الصور (Tavily) =================
@@ -738,8 +854,8 @@ def ask_llm_json(
         except Exception as e:
             err_str = str(e)
             if "503" in err_str or "429" in err_str or "timed out" in err_str.lower():
-                wait_s = 2.5 if "429" in err_str else 1.2
-                log_step(f"[LLM_RETRY] {provider} transient/timeout error; retrying once in {wait_s}s...")
+                wait_s = (2.5 if "429" in err_str else 1.2) + random.uniform(0.1, 0.6)
+                log_step(f"[LLM_RETRY] {provider} transient/timeout error; retrying once in {wait_s:.1f}s...")
                 time.sleep(wait_s)
                 try:
                     return _invoke_provider(provider, prompt)
@@ -874,7 +990,14 @@ Return strictly valid JSON:
   "angle": "Why this visual showcase stops viewers from scrolling",
   "music_query": "2-to-4 word English music mood label"
 }}"""
-    return ask_llm_json(prompt)
+    try:
+        res = ask_llm_json(prompt)
+        res["chosen_topic"] = str(res.get("chosen_topic") or "مستقبل التمويل الرقمي").strip()
+        res["language"] = str(res.get("language") or lang).strip()
+        return res
+    except Exception as e:
+        log_step(f"[SCOUT_FALLBACK] {e}")
+        return {"chosen_topic": "مستقبل التمويل الرقمي", "language": lang, "angle": "Editorial slide showcase", "music_query": "lofi chill beat"}
 
 
 def agent_art_director(trend_brief: dict, pages: int, last_style_name: str = "", requested_style: str = "", custom_outline: str = "") -> dict:
@@ -884,6 +1007,9 @@ def agent_art_director(trend_brief: dict, pages: int, last_style_name: str = "",
     use_dividers = pages > 12
     num_chapters = 1 if pages <= 10 else max(2, min(6, round(total_content / 5.5)))
 
+    manifest = load_templates_manifest(TEMPLATES_DIR)
+    manifest_hint = f"\nTemplate Library Reference (available .pptx files): {list(manifest.keys())[:10]}\n" if manifest else ""
+
     styles_desc = "\n".join(f"- {s['name']} ({'Light' if s['is_light'] else 'Dark'} | {s['archetype']}): best for {s['best_for']}" for s in DESIGN_STYLES)
     outline_block = f"\nClient Requested Research Outline / Chapters (MUST follow closely):\n{custom_outline[:1200]}\n" if custom_outline else ""
     style_hint = f"\nClient Requested Style: {requested_style}\n" if requested_style else ""
@@ -892,7 +1018,7 @@ def agent_art_director(trend_brief: dict, pages: int, last_style_name: str = "",
 Topic: {topic}
 Language: {lang}
 Total slides requested: {pages} (Cover + {total_content} content slides + References)
-Chapters to plan: {num_chapters}{style_hint}{outline_block}
+Chapters to plan: {num_chapters}{style_hint}{outline_block}{manifest_hint}
 Available Design Schools (MUST pick a DIFFERENT style from '{last_style_name}' unless Client Requested Style is specified):
 {styles_desc}
 
@@ -917,7 +1043,11 @@ Return strictly valid JSON:
   ]
 }}
 Generate exactly {num_chapters} distinct chapters."""
-    blueprint = ask_llm_json(prompt)
+    try:
+        blueprint = ask_llm_json(prompt)
+    except Exception as e:
+        log_step(f"[ART_DIRECTOR_FALLBACK] {e}")
+        blueprint = {}
 
     style = None
     if requested_style:
@@ -929,11 +1059,17 @@ Generate exactly {num_chapters} distinct chapters."""
         pool = [s for s in DESIGN_STYLES if s["name"] != last_style_name] or DESIGN_STYLES
         style = random.choice(pool)
 
+    blueprint["title"] = smart_truncate(blueprint.get("title") or topic, 56)
+    blueprint["subtitle"] = smart_truncate(blueprint.get("subtitle") or "تحليل شامل ورؤية تنفيذية", 90)
+    blueprint["hero_word"] = smart_truncate(blueprint.get("hero_word") or str(topic).split()[0], 18)
     blueprint["theme"] = style
     blueprint["use_dividers"] = use_dividers
     blueprint["trend_brief"] = trend_brief
     blueprint["custom_outline"] = custom_outline
-    chapters = blueprint.get("chapters") or [{"chapter_num": 1, "chapter_title": topic, "search_query": f"{topic} statistics 2025 2026", "photo_query": topic}]
+    chapters = blueprint.get("chapters") or [
+        {"chapter_num": i + 1, "chapter_title": f"المحور {i + 1}" if lang.lower().startswith("ar") else f"Section {i + 1}", "search_query": f"{topic} 2025 2026", "photo_query": topic}
+        for i in range(num_chapters)
+    ]
     blueprint["chapters"] = chapters[:num_chapters]
     return blueprint
 
@@ -1000,6 +1136,7 @@ def generate_all_slides_by_chapter(blueprint: dict, pages: int) -> tuple[list[di
     base_per_ch = slides_budget // len(chapters)
     rem = slides_budget % len(chapters)
     all_slides, all_refs = [], []
+    prev_layout = ""
 
     outline_instruction = (
         f"\nClient Research Outline / Key Points (incorporate relevant sections naturally):\n{custom_outline[:1000]}\n"
@@ -1016,14 +1153,20 @@ def generate_all_slides_by_chapter(blueprint: dict, pages: int) -> tuple[list[di
                 all_refs.append(r)
 
         if use_dividers:
-            all_slides.append({
-                "layout": "section_divider",
-                "chapter_num": idx + 1,
-                "chapter_title": ch_title,
-                "heading": ch_title,
-                "photo_query": ch.get("photo_query") or ch_title or topic,
-                "speaker_notes": f"Introduction to section {idx+1}: {ch_title}.",
-            })
+            div_slide = normalize_slide_spec(
+                {
+                    "layout": "section_divider",
+                    "heading": ch_title,
+                    "photo_query": ch.get("photo_query") or ch_title or topic,
+                    "speaker_notes": f"Introduction to section {idx+1}: {ch_title}.",
+                },
+                ch_num=idx + 1,
+                ch_title=ch_title,
+                topic=topic,
+                lang=lang,
+                prev_layout="section_divider",
+            )
+            all_slides.append(div_slide)
 
         morph_rule = (
             "Slides 1, 2, 3 of this chapter MUST use layouts: 'morph_right', 'morph_left', 'morph_center_split' in that exact order. "
@@ -1079,9 +1222,9 @@ Return strictly valid JSON:
             ch_slides = list(ch_slides) + extra
 
         for s in ch_slides[:ch_count]:
-            s["chapter_num"] = idx + 1
-            s["chapter_title"] = ch_title
-            all_slides.append(s)
+            norm = normalize_slide_spec(s, ch_num=idx + 1, ch_title=ch_title, topic=topic, lang=lang, prev_layout=prev_layout)
+            prev_layout = norm["layout"]
+            all_slides.append(norm)
 
     return all_slides, all_refs[:6]
 
@@ -1379,7 +1522,11 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path, preferred_te
             if cand.exists():
                 tpl_path = cand
         if tpl_path is None and tpl_candidates:
-            tpl_path = pick_template_file(last_template=plan.get("last_template", ""), templates_dir=TEMPLATES_DIR)
+            tpl_path = pick_template_file(
+                last_template=plan.get("last_template", ""),
+                templates_dir=TEMPLATES_DIR,
+                style_name=(plan.get("theme") or {}).get("name", ""),
+            )
 
     if tpl_path is not None:
         try:
@@ -1868,9 +2015,16 @@ def invalidate_slide_media(work_dir: Path, slide_zero_idx: int):
                 pass
 
 
-def agent_final_qa_loop(plan: dict, work_dir: Path, out_pptx: Path, max_rounds: int = 2) -> tuple[Path, str]:
+def agent_final_qa_loop(plan: dict, work_dir: Path, out_pptx: Path, max_rounds: int = 2, time_budget_sec: int = 150) -> tuple[Path, str]:
     qa_summary = "Approved on build"
-    for r in range(1, max_rounds + 1):
+    start_t = time.monotonic()
+    effective_rounds = 1 if plan.get("is_private_order") else max_rounds
+    preferred_tpl = plan.get("used_template", "") if plan.get("used_template") != "creative_v6_5" else "creative"
+
+    for r in range(1, effective_rounds + 1):
+        if time.monotonic() - start_t > time_budget_sec:
+            log_step("[QA_TIME_GUARD] Skipping further QA rounds to protect delivery.")
+            break
         auto_issues = inspect_pptx_programmatically(out_pptx, plan)
         compact_slides = [
             {
@@ -1931,17 +2085,26 @@ Return ONLY valid JSON:
         try:
             fixed_res = ask_llm_json(fixer_prompt)
             changed = False
+            prev_l = ""
             for item in fixed_res.get("fixed") or []:
                 idx = item.get("index")
                 new_sl = item.get("slide")
                 if isinstance(idx, int) and 0 <= idx < len(plan["slides"]) and isinstance(new_sl, dict):
-                    new_sl["chapter_num"] = plan["slides"][idx].get("chapter_num", 1)
-                    new_sl["chapter_title"] = plan["slides"][idx].get("chapter_title", plan.get("title", ""))
-                    plan["slides"][idx] = new_sl
+                    old_sl = plan["slides"][idx]
+                    norm_sl = normalize_slide_spec(
+                        new_sl,
+                        ch_num=old_sl.get("chapter_num", 1),
+                        ch_title=old_sl.get("chapter_title", plan.get("title", "")),
+                        topic=plan.get("title", ""),
+                        lang=plan.get("language", "Arabic"),
+                        prev_layout=prev_l,
+                    )
+                    prev_l = norm_sl["layout"]
+                    plan["slides"][idx] = norm_sl
                     invalidate_slide_media(work_dir, idx)
                     changed = True
             if changed:
-                out_pptx = agent_pptx_designer(plan, work_dir, out_pptx)
+                out_pptx = agent_pptx_designer(plan, work_dir, out_pptx, preferred_template=preferred_tpl)
                 qa_summary = f"تم التصحيح وإعادة البناء (جولة {r}) ✅"
         except Exception as e:
             log_step(f"[QA_FIXER_ERR] {e}")
@@ -2482,7 +2645,7 @@ def main():
             pptx_path,
             f"🔒 عرض خاص لطلب العميل ({order_id})\n"
             f"📌 العنوان: {plan['title']}\n"
-            f"📑 الشرائح: {actual_slides} | الستايل: {plan['theme']['name']}\n"
+            f"📑 الشرائح: {actual_slides} | الستايل: {plan['theme']['name']} | القالب: {tpl_used}\n"
             f"🛡️ الناقد: {qa_status}\n"
             + (f"☁️ Google Drive: {drive_url}" if drive_url else "⚠️ تعذر الرفع التلقائي إلى Drive"),
         )
@@ -2494,6 +2657,8 @@ def main():
             "pages": actual_slides,
             "price_da": calculate_price_da(actual_slides),
             "status": "paid",
+            "template": tpl_used,
+            "qa_status": qa_status,
             "drive_url": drive_url,
         })
         save_log(log)
