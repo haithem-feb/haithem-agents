@@ -659,7 +659,16 @@ def call_openai_json(
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as res:
-            content = json.loads(res.read().decode("utf-8", errors="ignore"))["choices"][0]["message"]["content"]
+            raw_txt = res.read().decode("utf-8", errors="ignore").strip()
+        if not raw_txt or raw_txt.startswith("<"):
+            raise ValueError(f"Non-JSON/empty HTTP body: {raw_txt[:120]}")
+        parsed_body = json.loads(raw_txt)
+        choices = parsed_body.get("choices") or []
+        if not choices:
+            raise ValueError(f"Missing choices in response: {raw_txt[:160]}")
+        content = (choices[0].get("message") or {}).get("content") or ""
+        if not str(content).strip():
+            raise ValueError("Empty assistant message content")
         return parse_json_safe(content)
     except urllib.error.HTTPError as e:
         if use_json_format and e.code in (400, 422):
@@ -718,22 +727,26 @@ def _invoke_provider(provider: str, prompt: str) -> dict:
     raise RuntimeError(f"{provider} not configured")
 
 
-def ask_llm_json(prompt: str, order: tuple = ("groq", "cloudflare", "nvidia", "gemini", "openrouter")) -> dict:
+def ask_llm_json(
+    prompt: str,
+    order: tuple = ("sambanova", "gemini", "nvidia", "groq", "cloudflare", "openrouter"),
+) -> dict:
     errors = []
     for provider in order:
         try:
             return _invoke_provider(provider, prompt)
         except Exception as e:
             err_str = str(e)
-            if "503" in err_str or "429" in err_str:
-                log_step(f"[LLM_RETRY_503] {provider} transient error; retrying once in 1.5s...")
-                time.sleep(1.5)
+            if "503" in err_str or "429" in err_str or "timed out" in err_str.lower():
+                wait_s = 2.5 if "429" in err_str else 1.2
+                log_step(f"[LLM_RETRY] {provider} transient/timeout error; retrying once in {wait_s}s...")
+                time.sleep(wait_s)
                 try:
                     return _invoke_provider(provider, prompt)
                 except Exception as e2:
                     e = e2
                     err_str = str(e2)
-            if provider != "openrouter" and (isinstance(e, json.JSONDecodeError) or "JSON" in err_str or "delimiter" in err_str):
+            if provider != "openrouter" and (isinstance(e, json.JSONDecodeError) or "JSON" in err_str or "delimiter" in err_str or "Empty" in err_str):
                 log_step(f"[LLM_RETRY_JSON] {provider} JSON parse failed; retrying once with compact output...")
                 compact_prompt = prompt + "\nIMPORTANT: Keep all strings concise (max 8 words) and strictly escape quotes so JSON is 100% valid."
                 try:
@@ -742,7 +755,7 @@ def ask_llm_json(prompt: str, order: tuple = ("groq", "cloudflare", "nvidia", "g
                     e = e2
             errors.append(f"{provider}: {e}")
             log_step(f"[LLM_FALLBACK] {provider} failed: {e}")
-            time.sleep(0.3)
+            time.sleep(0.35)
     raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
 
 
@@ -925,6 +938,56 @@ Generate exactly {num_chapters} distinct chapters."""
     return blueprint
 
 
+def _fallback_chapter_slides(ch_idx: int, ch_title: str, topic: str, ch_count: int, lang: str, custom_outline: str) -> list[dict]:
+    outline_lines = [ln.strip(" -•\t") for ln in (custom_outline or "").splitlines() if ln.strip()]
+    layouts = ["kpi_floating", "comparison_table", "chart", "big_quote", "timeline_clean"]
+    is_ar = lang.lower().startswith("ar")
+    slides = []
+    for i in range(ch_count):
+        base_pt = outline_lines[i % len(outline_lines)] if outline_lines else f"{ch_title} — {topic}"
+        heading = smart_truncate(base_pt, 36) if i == 0 else smart_truncate(f"{ch_title} {i + 1}", 36)
+        slides.append({
+            "layout": layouts[i % len(layouts)],
+            "heading": heading,
+            "speaker_notes": f"{ch_title}: {base_pt}.",
+            "photo_query": f"{topic} presentation",
+            "cards": [
+                {"title": "المحور الأول" if is_ar else "Key Pillar 1", "body": smart_truncate(base_pt, 90)},
+                {"title": "التطبيق العملي" if is_ar else "Execution", "body": smart_truncate(f"تطبيق عملي لموضوع {topic}" if is_ar else f"Practical application for {topic}", 90)},
+                {"title": "الأثر المتوقع" if is_ar else "Impact", "body": smart_truncate("تحسين الكفاءة واتخاذ القرار" if is_ar else "Improved efficiency and decisions", 90)},
+            ],
+            "bullets": [
+                smart_truncate(base_pt, 85),
+                smart_truncate(f"تحليل {ch_title} ضمن {topic}" if is_ar else f"Analysis of {ch_title} in {topic}", 85),
+                smart_truncate("توصيات قابلة للتنفيذ الفوري" if is_ar else "Actionable recommendations", 85),
+            ],
+            "kpis": [
+                {"value": "2026", "label": "Reference"},
+                {"value": "3x", "label": "Efficiency"},
+                {"value": "100%", "label": "Structured"},
+            ],
+            "chart": {
+                "type": "bar",
+                "title": smart_truncate(ch_title, 40),
+                "labels": ["P1", "P2", "P3", "P4"],
+                "values": [35, 58, 74, 88],
+            },
+            "quote": {
+                "text": smart_truncate(f"التركيز على {ch_title} يصنع الفارق في {topic}" if is_ar else f"Focusing on {ch_title} drives {topic}", 110),
+                "author": topic,
+            },
+            "table": {
+                "headers": ["Aspect", "Baseline", "Target"],
+                "rows": [
+                    ["Scope", "Core", "Full"],
+                    ["Quality", "Good", "High"],
+                    ["Delivery", "Manual", "Automated"],
+                ],
+            },
+        })
+    return slides
+
+
 def generate_all_slides_by_chapter(blueprint: dict, pages: int) -> tuple[list[dict], list[str]]:
     lang = blueprint["language"]
     topic = blueprint["trend_brief"]["chosen_topic"]
@@ -1004,8 +1067,16 @@ Return strictly valid JSON:
     }}
   ]
 }}"""
-        ch_data = ask_llm_json(prompt)
-        ch_slides = ch_data.get("slides") or []
+        try:
+            ch_data = ask_llm_json(prompt)
+            ch_slides = ch_data.get("slides") or []
+        except Exception as e:
+            log_step(f"[CHAPTER_FALLBACK] Chapter {idx+1} LLM failed ({e}); using local structured slides.")
+            ch_slides = _fallback_chapter_slides(idx, ch_title, topic, ch_count, lang, custom_outline)
+
+        if len(ch_slides) < ch_count:
+            extra = _fallback_chapter_slides(idx, ch_title, topic, ch_count - len(ch_slides), lang, custom_outline)
+            ch_slides = list(ch_slides) + extra
 
         for s in ch_slides[:ch_count]:
             s["chapter_num"] = idx + 1
@@ -1828,7 +1899,7 @@ Return ONLY valid JSON:
   "fixed_tiktok_caption": "Improved caption if needed, else empty string"
 }}"""
         try:
-            verdict = ask_llm_json(critic_prompt, order=("groq", "cloudflare", "nvidia", "gemini"))
+            verdict = ask_llm_json(critic_prompt)
         except Exception as e:
             log_step(f"[QA_CRITIC_SKIP] {e}")
             break
