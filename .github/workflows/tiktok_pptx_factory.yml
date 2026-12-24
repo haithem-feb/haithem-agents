@@ -22,6 +22,14 @@ on:
         description: "Number of slides (default 10, max 30)"
         required: false
         default: "10"
+      style:
+        description: "Optional design style name (e.g. Apple Dark Cyan)"
+        required: false
+        default: ""
+      outline:
+        description: "Optional client research outline / chapters"
+        required: false
+        default: ""
       client:
         description: "Client name (for add_order)"
         required: false
@@ -35,7 +43,7 @@ on:
         required: false
         default: ""
       order_id:
-        description: "Optional order ID to mark delivered via Worker (e.g. TTK-...)"
+        description: "Optional order ID for private client delivery (e.g. WEB-...)"
         required: false
         default: ""
 
@@ -76,6 +84,8 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           PPTX_TEMPLATES_DIR: "assets"
+          CUSTOM_STYLE: ${{ github.event.inputs.style }}
+          CUSTOM_OUTLINE: ${{ github.event.inputs.outline }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
