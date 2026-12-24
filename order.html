@@ -24,7 +24,7 @@
       padding: 20px 14px 48px;
       line-height: 1.5;
     }
-    .container { max-width: 720px; margin: 0 auto; }
+    .container { max-width: 760px; margin: 0 auto; }
     .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; gap: 10px; }
     .brand { font-weight: 800; font-size: 19px; }
     .brand span { color: var(--accent); }
@@ -83,15 +83,18 @@
     @media (max-width: 520px) { .row { grid-template-columns: 1fr; } }
 
     .styles-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-    @media (max-width: 480px) { .styles-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 520px) { .styles-grid { grid-template-columns: 1fr; } }
     .style-option {
       border: 1.5px solid var(--border); background: var(--card-2);
       border-radius: 10px; padding: 10px; cursor: pointer;
       display: flex; align-items: center; gap: 10px; font-size: 12.5px;
     }
     .style-option input { display: none; }
-    .style-option.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.1); }
+    .style-option.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.12); }
     .swatch { width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.2); }
+    .style-meta { display: flex; flex-direction: column; }
+    .style-name { font-weight: 700; color: var(--text); }
+    .style-tpl { font-size: 11px; color: var(--muted); font-family: monospace; }
 
     .price-box {
       background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%);
@@ -190,37 +193,57 @@
           </div>
         </div>
 
-        <label data-i18n="lblStyle">اختر الستايل (التصميم)</label>
+        <label data-i18n="lblStyle">اختر الستايل والقالب (مطابق لـ assets/)</label>
         <div class="styles-grid" id="stylesGrid">
           <label class="style-option active">
-            <input type="radio" name="style" value="Apple Dark Cyan" checked />
+            <input type="radio" name="style" value="Apple Dark Cyan" data-template="neon_tech.pptx" checked />
             <span class="swatch" style="background: linear-gradient(135deg,#0a0e1a 55%,#38bdf8 55%);"></span>
-            <span>Apple Dark Cyan</span>
+            <span class="style-meta"><span class="style-name">Apple Dark Cyan</span><span class="style-tpl">neon_tech.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Swiss Editorial Light" />
+            <input type="radio" name="style" value="Swiss Editorial Light" data-template="editorial_light.pptx" />
             <span class="swatch" style="background: linear-gradient(135deg,#f8f7f4 55%,#2563eb 55%);"></span>
-            <span>Swiss Editorial Light</span>
+            <span class="style-meta"><span class="style-name">Swiss Editorial Light</span><span class="style-tpl">editorial_light.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Corporate Consulting Pro" />
+            <input type="radio" name="style" value="Corporate Consulting Pro" data-template="exec_navy.pptx" />
             <span class="swatch" style="background: linear-gradient(135deg,#ffffff 55%,#0d9488 55%);"></span>
-            <span>Corporate Consulting</span>
+            <span class="style-meta"><span class="style-name">Corporate Consulting Pro</span><span class="style-tpl">exec_navy.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Warm Magazine Editorial" />
+            <input type="radio" name="style" value="Warm Magazine Editorial" data-template="warm_pitch.pptx" />
             <span class="swatch" style="background: linear-gradient(135deg,#fbf8f3 55%,#d95d39 55%);"></span>
-            <span>Warm Magazine</span>
+            <span class="style-meta"><span class="style-name">Warm Magazine Editorial</span><span class="style-tpl">warm_pitch.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Crimson Noir Keynote" />
+            <input type="radio" name="style" value="Crimson Noir Keynote" data-template="dark_cards.pptx" />
             <span class="swatch" style="background: linear-gradient(135deg,#0e0b0d 55%,#ef4444 55%);"></span>
-            <span>Crimson Noir</span>
+            <span class="style-meta"><span class="style-name">Crimson Noir Keynote</span><span class="style-tpl">dark_cards.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Carbon Amber Luxury" />
+            <input type="radio" name="style" value="Carbon Amber Luxury" data-template="minimal_mono.pptx" />
             <span class="swatch" style="background: linear-gradient(135deg,#101014 55%,#f59e0b 55%);"></span>
-            <span>Carbon Amber Luxury</span>
+            <span class="style-meta"><span class="style-name">Carbon Amber Luxury</span><span class="style-tpl">minimal_mono.pptx</span></span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="style" value="Corporate Consulting Pro" data-template="data_focus.pptx" />
+            <span class="swatch" style="background: linear-gradient(135deg,#0f172a 55%,#22d3ee 55%);"></span>
+            <span class="style-meta"><span class="style-name">Data Focus Analytics</span><span class="style-tpl">data_focus.pptx</span></span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="style" value="Swiss Editorial Light" data-template="grid_compare.pptx" />
+            <span class="swatch" style="background: linear-gradient(135deg,#eff6ff 55%,#1d4ed8 55%);"></span>
+            <span class="style-meta"><span class="style-name">Grid Compare Tables</span><span class="style-tpl">grid_compare.pptx</span></span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="style" value="Warm Magazine Editorial" data-template="split_hero.pptx" />
+            <span class="swatch" style="background: linear-gradient(135deg,#f5f0eb 55%,#9a3412 55%);"></span>
+            <span class="style-meta"><span class="style-name">Split Hero Showcase</span><span class="style-tpl">split_hero.pptx</span></span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="style" value="Apple Dark Cyan" data-template="closing_cta.pptx" />
+            <span class="swatch" style="background: linear-gradient(135deg,#111827 55%,#06b6d4 55%);"></span>
+            <span class="style-meta"><span class="style-name">Closing CTA Summary</span><span class="style-tpl">closing_cta.pptx</span></span>
           </label>
         </div>
 
@@ -277,7 +300,7 @@
         phTopic: "مثال: الذكاء الاصطناعي في التعليم العالي",
         lblLang: "لغة العرض",
         lblPages: "عدد الشرائح (5 إلى 30)",
-        lblStyle: "اختر الستايل (التصميم)",
+        lblStyle: "اختر الستايل والقالب (مطابق لـ assets/)",
         lblOutline: "خطة البحث أو المحاور المطلوبة (اختياري)",
         phOutline: "الصق هنا خطة البحث، الفصول، أو النقاط التي تريد التركيز عليها في الشرائح...",
         lblEmail: "البريد الإلكتروني للتسليم (Gmail)",
@@ -302,7 +325,7 @@
         phTopic: "Ex: Intelligence artificielle dans la finance",
         lblLang: "Langue du contenu",
         lblPages: "Nombre de slides (5 à 30)",
-        lblStyle: "Choisissez le style visuel",
+        lblStyle: "Choisissez le style et le modèle (assets/)",
         lblOutline: "Plan de recherche ou axes souhaités (optionnel)",
         phOutline: "Collez ici votre plan, chapitres ou points clés à inclure...",
         lblEmail: "Email pour livraison automatique (Gmail)",
@@ -327,7 +350,7 @@
         phTopic: "E.g., Artificial Intelligence in Modern Finance",
         lblLang: "Presentation Language",
         lblPages: "Slide Count (5 to 30)",
-        lblStyle: "Choose Design Style",
+        lblStyle: "Choose Style & Template (assets/)",
         lblOutline: "Research Outline or Key Chapters (optional)",
         phOutline: "Paste your outline, chapters, or specific points to cover...",
         lblEmail: "Email for Automatic Delivery (Gmail)",
@@ -398,11 +421,13 @@
           reader.readAsDataURL(file);
         });
 
+        const selectedInput = document.querySelector('input[name="style"]:checked');
         const payload = {
           topic: document.getElementById("topic").value.trim(),
           language: document.getElementById("language").value,
           pages: Number(pagesInput.value),
-          style: document.querySelector('input[name="style"]:checked').value,
+          style: selectedInput.value,
+          template: selectedInput.dataset.template || "",
           outline: document.getElementById("outline").value.trim(),
           price: calcPrice(pagesInput.value),
           email: document.getElementById("email").value.trim(),
