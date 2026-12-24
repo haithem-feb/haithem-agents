@@ -295,6 +295,8 @@ def pick_template_file(last_template: str = "", templates_dir: Path = TEMPLATES_
     mapped_name = STYLE_TEMPLATE_MAP.get(style_name or "", "")
     if mapped_name and mapped_name in file_map and mapped_name != last_template:
         return file_map[mapped_name]
+    if mapped_name and mapped_name in file_map:
+        return file_map[mapped_name]
     pool = [f for f in files if f.name != last_template] if len(files) > 1 else files
     return random.choice(pool)
 
@@ -304,6 +306,16 @@ def _find_shape_ci(slide, name: str):
     for shp in slide.shapes:
         if (shp.name or "").strip().upper() == target:
             return shp
+    return None
+
+
+def _find_table_shape(slide):
+    shp = _find_shape_ci(slide, "TABLE_PLACEHOLDER")
+    if shp is not None and shp.has_table:
+        return shp
+    for s in slide.shapes:
+        if s.has_table:
+            return s
     return None
 
 
@@ -372,8 +384,8 @@ def trim_slides_to(prs: Presentation, keep_count: int, keep_last: bool = True):
 
 
 def _fill_table_placeholder(slide, tbl_data: dict, is_rtl: bool):
-    shp = _find_shape_ci(slide, "TABLE_PLACEHOLDER")
-    if shp is None or not shp.has_table:
+    shp = _find_table_shape(slide)
+    if shp is None:
         return
     table = shp.table
     headers = (tbl_data.get("headers") or ["Criteria", "Option A", "Option B"])[:3]
@@ -1446,6 +1458,14 @@ def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset
             if raw_bg.exists():
                 _replace_pic_keep_order(sl_obj, "BG_IMG", raw_bg, fallback_idx=0)
 
+        if _find_shape_ci(sl_obj, "HERO_IMG") is not None and hero_asset and hero_asset.exists():
+            _replace_pic_keep_order(sl_obj, "HERO_IMG", hero_asset, fallback_idx=0)
+
+        if _find_shape_ci(sl_obj, "CHART_IMG") is not None and src.get("chart"):
+            ch_img = generate_chart_image(src["chart"], plan["theme"], work_dir / f"tpl_chart_{s_idx+1}.png")
+            if ch_img:
+                _replace_pic_keep_order(sl_obj, "CHART_IMG", ch_img, fallback_idx=0)
+
         cards = normalize_cards(src)
         for ci in range(3):
             ct = _find_shape_ci(sl_obj, f"CARD_{ci+1}_TITLE")
@@ -1512,7 +1532,7 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path, preferred_te
     hero_asset = hero_cutout if hero_cutout.exists() else None
 
     pref_l = (preferred_template or "").strip().lower()
-    force_creative = pref_l in ("creative", "none", "auto_creative", "no_template") or bool(CUSTOM_STYLE)
+    force_creative = pref_l in ("creative", "none", "auto_creative", "no_template")
 
     tpl_path = None
     if not force_creative:
