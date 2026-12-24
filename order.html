@@ -157,7 +157,7 @@
         <div class="sample-img-wrap">
           <img src="assets/sample1.jpg" alt="Sample 1" onerror="this.style.display='none'" />
         </div>
-        <div class="sample-meta"><span>Apple Dark Cyan</span><span>15 Slides</span></div>
+        <div class="sample-meta"><span>Auto Creative</span><span>15 Slides</span></div>
       </div>
       <div class="sample-card">
         <div class="sample-img-wrap">
@@ -193,55 +193,60 @@
           </div>
         </div>
 
-        <label data-i18n="lblStyle">اختر الستايل والقالب (مطابق لـ assets/)</label>
+        <label data-i18n="lblStyle">اختر الوضع الإبداعي أو القالب (مطابق لـ assets/)</label>
         <div class="styles-grid" id="stylesGrid">
           <label class="style-option active">
-            <input type="radio" name="style" value="Apple Dark Cyan" data-template="neon_tech.pptx" checked />
+            <input type="radio" name="style" value="Apple Dark Cyan" data-template="creative" data-creative="true" checked />
+            <span class="swatch" style="background: linear-gradient(135deg,#38bdf8 0%,#a855f7 100%);"></span>
+            <span class="style-meta"><span class="style-name">Auto Creative (إبداع حر)</span><span class="style-tpl">creative_v6_5</span></span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="style" value="Apple Dark Cyan" data-template="neon_tech.pptx" data-creative="false" />
             <span class="swatch" style="background: linear-gradient(135deg,#0a0e1a 55%,#38bdf8 55%);"></span>
             <span class="style-meta"><span class="style-name">Apple Dark Cyan</span><span class="style-tpl">neon_tech.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Swiss Editorial Light" data-template="editorial_light.pptx" />
+            <input type="radio" name="style" value="Swiss Editorial Light" data-template="editorial_light.pptx" data-creative="false" />
             <span class="swatch" style="background: linear-gradient(135deg,#f8f7f4 55%,#2563eb 55%);"></span>
             <span class="style-meta"><span class="style-name">Swiss Editorial Light</span><span class="style-tpl">editorial_light.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Corporate Consulting Pro" data-template="exec_navy.pptx" />
+            <input type="radio" name="style" value="Corporate Consulting Pro" data-template="exec_navy.pptx" data-creative="false" />
             <span class="swatch" style="background: linear-gradient(135deg,#ffffff 55%,#0d9488 55%);"></span>
             <span class="style-meta"><span class="style-name">Corporate Consulting Pro</span><span class="style-tpl">exec_navy.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Warm Magazine Editorial" data-template="warm_pitch.pptx" />
+            <input type="radio" name="style" value="Warm Magazine Editorial" data-template="warm_pitch.pptx" data-creative="false" />
             <span class="swatch" style="background: linear-gradient(135deg,#fbf8f3 55%,#d95d39 55%);"></span>
             <span class="style-meta"><span class="style-name">Warm Magazine Editorial</span><span class="style-tpl">warm_pitch.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Crimson Noir Keynote" data-template="dark_cards.pptx" />
+            <input type="radio" name="style" value="Crimson Noir Keynote" data-template="dark_cards.pptx" data-creative="false" />
             <span class="swatch" style="background: linear-gradient(135deg,#0e0b0d 55%,#ef4444 55%);"></span>
             <span class="style-meta"><span class="style-name">Crimson Noir Keynote</span><span class="style-tpl">dark_cards.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Carbon Amber Luxury" data-template="minimal_mono.pptx" />
+            <input type="radio" name="style" value="Carbon Amber Luxury" data-template="minimal_mono.pptx" data-creative="false" />
             <span class="swatch" style="background: linear-gradient(135deg,#101014 55%,#f59e0b 55%);"></span>
             <span class="style-meta"><span class="style-name">Carbon Amber Luxury</span><span class="style-tpl">minimal_mono.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Corporate Consulting Pro" data-template="data_focus.pptx" />
+            <input type="radio" name="style" value="Corporate Consulting Pro" data-template="data_focus.pptx" data-creative="false" />
             <span class="swatch" style="background: linear-gradient(135deg,#0f172a 55%,#22d3ee 55%);"></span>
             <span class="style-meta"><span class="style-name">Data Focus Analytics</span><span class="style-tpl">data_focus.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Swiss Editorial Light" data-template="grid_compare.pptx" />
+            <input type="radio" name="style" value="Swiss Editorial Light" data-template="grid_compare.pptx" data-creative="false" />
             <span class="swatch" style="background: linear-gradient(135deg,#eff6ff 55%,#1d4ed8 55%);"></span>
             <span class="style-meta"><span class="style-name">Grid Compare Tables</span><span class="style-tpl">grid_compare.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Warm Magazine Editorial" data-template="split_hero.pptx" />
+            <input type="radio" name="style" value="Warm Magazine Editorial" data-template="split_hero.pptx" data-creative="false" />
             <span class="swatch" style="background: linear-gradient(135deg,#f5f0eb 55%,#9a3412 55%);"></span>
             <span class="style-meta"><span class="style-name">Split Hero Showcase</span><span class="style-tpl">split_hero.pptx</span></span>
           </label>
           <label class="style-option">
-            <input type="radio" name="style" value="Apple Dark Cyan" data-template="closing_cta.pptx" />
+            <input type="radio" name="style" value="Apple Dark Cyan" data-template="closing_cta.pptx" data-creative="false" />
             <span class="swatch" style="background: linear-gradient(135deg,#111827 55%,#06b6d4 55%);"></span>
             <span class="style-meta"><span class="style-name">Closing CTA Summary</span><span class="style-tpl">closing_cta.pptx</span></span>
           </label>
@@ -300,7 +305,7 @@
         phTopic: "مثال: الذكاء الاصطناعي في التعليم العالي",
         lblLang: "لغة العرض",
         lblPages: "عدد الشرائح (5 إلى 30)",
-        lblStyle: "اختر الستايل والقالب (مطابق لـ assets/)",
+        lblStyle: "اختر الوضع الإبداعي أو القالب (مطابق لـ assets/)",
         lblOutline: "خطة البحث أو المحاور المطلوبة (اختياري)",
         phOutline: "الصق هنا خطة البحث، الفصول، أو النقاط التي تريد التركيز عليها في الشرائح...",
         lblEmail: "البريد الإلكتروني للتسليم (Gmail)",
@@ -325,7 +330,7 @@
         phTopic: "Ex: Intelligence artificielle dans la finance",
         lblLang: "Langue du contenu",
         lblPages: "Nombre de slides (5 à 30)",
-        lblStyle: "Choisissez le style et le modèle (assets/)",
+        lblStyle: "Mode créatif ou modèle (assets/)",
         lblOutline: "Plan de recherche ou axes souhaités (optionnel)",
         phOutline: "Collez ici votre plan, chapitres ou points clés à inclure...",
         lblEmail: "Email pour livraison automatique (Gmail)",
@@ -350,7 +355,7 @@
         phTopic: "E.g., Artificial Intelligence in Modern Finance",
         lblLang: "Presentation Language",
         lblPages: "Slide Count (5 to 30)",
-        lblStyle: "Choose Style & Template (assets/)",
+        lblStyle: "Creative Mode or Template (assets/)",
         lblOutline: "Research Outline or Key Chapters (optional)",
         phOutline: "Paste your outline, chapters, or specific points to cover...",
         lblEmail: "Email for Automatic Delivery (Gmail)",
@@ -428,6 +433,7 @@
           pages: Number(pagesInput.value),
           style: selectedInput.value,
           template: selectedInput.dataset.template || "",
+          creative_freedom: selectedInput.dataset.creative === "true",
           outline: document.getElementById("outline").value.trim(),
           price: calcPrice(pagesInput.value),
           email: document.getElementById("email").value.trim(),
