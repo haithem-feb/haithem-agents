@@ -1,2442 +1,1388 @@
-import os
-import re
-import io
-import json
-import math
-import time
-import base64
-import random
-import shutil
-import argparse
-import subprocess
-import urllib.request
-import urllib.error
-from pathlib import Path
-from datetime import datetime, timezone
-from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
+const GITHUB_REPO = "haithem-feb/haithem-agents";
+const BARIDIMOB_RIP = "00799999002910315844";
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-from matplotlib import font_manager
-import arabic_reshaper
-from bidi.algorithm import get_display
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageStat
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, X-Agent-Secret",
+};
 
-from pptx import Presentation
-from pptx.util import Inches, Pt
-from pptx.dml.color import RGBColor
-from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-from pptx.enum.shapes import MSO_SHAPE
-from pptx.shapes.picture import Picture
-from pptx.oxml import parse_xml
-from pptx.oxml.ns import nsdecls
-
-# ================= إعدادات البيئة =================
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
-TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-SAMBANOVA_API_KEY = os.getenv("SAMBANOVA_API_KEY", "").strip()
-NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "").strip()
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
-TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
-CF_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
-CF_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
-WHATSAPP_LINK = os.getenv("WHATSAPP_LINK", "").strip() or "الرابط في البايو"
-
-GOOGLE_SCRIPT_URL = os.getenv("GOOGLE_SCRIPT_URL", "").strip()
-GOOGLE_SECRET = os.getenv("GOOGLE_SECRET", "").strip()
-DRIVE_FOLDER_ID = os.getenv("DRIVE_FOLDER_ID", "").strip()
-WORKER_DELIVER_URL = os.getenv("WORKER_DELIVER_URL", "").strip()
-AGENT_SECRET = (os.getenv("TIKTOK_WEBHOOK_SECRET") or os.getenv("PHONE_SECRET") or "").strip()
-
-ZERNIO_BASE_URL = "https://zernio.com/api/v1"
-ZERNIO_API_KEY = os.getenv("ZERNIO_API_KEY", "").strip()
-ZERNIO_ACCOUNT_ID = os.getenv("ZERNIO_ACCOUNT_ID", "").strip()
-TIKTOK_PUBLISH_MODE = os.getenv("TIKTOK_PUBLISH_MODE", "direct").strip() or "direct"
-TIKTOK_PRIVACY_LEVEL = os.getenv("TIKTOK_PRIVACY_LEVEL", "PUBLIC_TO_EVERYONE").strip() or "PUBLIC_TO_EVERYONE"
-
-BARIDIMOB_RIP = "00799999002910315844"
-OUTPUT_ROOT = Path("pptx_studio")
-LOG_FILE = OUTPUT_ROOT / "studio_log.json"
-MUSIC_DIR = Path("assets/music")
-TEMPLATES_DIR = Path(os.getenv("PPTX_TEMPLATES_DIR", "assets"))
-
-UA_HEADERS = {
-    "Content-Type": "application/json",
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+function getGoogleSecret(env) {
+  return String(env.GOOGLE_SECRET || "").trim();
 }
 
-WATERMARK_HOSTS = (
-    "dreamstime.com",
-    "shutterstock.com",
-    "gettyimages.com",
-    "alamy.com",
-    "istockphoto.com",
-    "depositphotos.com",
-    "123rf.com",
-    "vecteezy.com",
-)
+function getPcSecret(env) {
+  return String(env.PC_SECRET || "").trim();
+}
 
-DESIGN_STYLES = [
-    {
-        "name": "Apple Dark Cyan",
-        "archetype": "apple_dark",
-        "is_light": False,
-        "best_for": "tech, AI, cybersecurity, space, future, software",
-        "palette_prompt": "deep midnight navy #0B1120 and electric cyan #38BDF8 accents, cinematic dark studio lighting",
-        "bg": (10, 14, 26), "card": (20, 29, 48), "accent": (56, 189, 248), "text": (248, 250, 252), "muted": (148, 163, 184), "line": (36, 48, 72),
-    },
-    {
-        "name": "Swiss Editorial Light",
-        "archetype": "swiss_light",
-        "is_light": True,
-        "best_for": "design, architecture, marketing, startups, modern education, innovation",
-        "palette_prompt": "crisp warm off-white #F8F7F4 background, bold cobalt blue #2563EB and deep ink black, ultra-clean Swiss editorial",
-        "bg": (248, 247, 244), "card": (255, 255, 255), "accent": (37, 99, 235), "text": (15, 23, 42), "muted": (100, 116, 139), "line": (220, 224, 230),
-    },
-    {
-        "name": "Corporate Consulting Pro",
-        "archetype": "consulting_pro",
-        "is_light": True,
-        "best_for": "finance, banking, economics, business strategy, management, audit",
-        "palette_prompt": "pure clean white #FFFFFF background, executive navy #0F2942 and emerald teal #0D9488 accents, corporate consulting style",
-        "bg": (255, 255, 255), "card": (244, 247, 250), "accent": (13, 148, 136), "text": (15, 41, 66), "muted": (94, 113, 132), "line": (214, 222, 230),
-    },
-    {
-        "name": "Warm Magazine Editorial",
-        "archetype": "warm_editorial",
-        "is_light": True,
-        "best_for": "history, culture, psychology, healthcare, sustainability, lifestyle",
-        "palette_prompt": "warm minimalist sand #FBF8F3 background, rich terracotta #D95D39 and espresso charcoal, magazine editorial",
-        "bg": (251, 248, 243), "card": (255, 255, 255), "accent": (217, 93, 57), "text": (32, 26, 23), "muted": (122, 112, 104), "line": (232, 224, 214),
-    },
-    {
-        "name": "Crimson Noir Keynote",
-        "archetype": "apple_dark",
-        "is_light": False,
-        "best_for": "medicine, cardiology, automotive, urgency, dramatic storytelling",
-        "palette_prompt": "deep charcoal black #0E0B0D and dramatic crimson red #EF4444 accents, Apple keynote lighting",
-        "bg": (14, 11, 13), "card": (28, 22, 26), "accent": (239, 68, 68), "text": (248, 250, 252), "muted": (168, 162, 166), "line": (48, 38, 44),
-    },
-    {
-        "name": "Carbon Amber Luxury",
-        "archetype": "apple_dark",
-        "is_light": False,
-        "best_for": "luxury, crypto, energy, executive leadership, global logistics",
-        "palette_prompt": "matte obsidian #111115 and warm gold amber #F59E0B highlights, luxury cinematic dark aesthetic",
-        "bg": (16, 16, 20), "card": (28, 28, 36), "accent": (245, 158, 11), "text": (250, 250, 250), "muted": (161, 161, 170), "line": (46, 46, 56),
-    },
-]
+function getPhoneSecret(env) {
+  return String(env.PHONE_SECRET || "").trim();
+}
 
-TRANSITIONS = ["push", "cover", "fade", "wipe"]
+function getTikTokSecret(env) {
+  return String(env.TIKTOK_WEBHOOK_SECRET || env.PHONE_SECRET || "").trim();
+}
 
-ANIM_PRESETS = [
-    {"preset_id": "10", "filter": "fade",       "subtype": "0", "dur": "380"},
-    {"preset_id": "22", "filter": "wipe(up)",   "subtype": "4", "dur": "420"},
-    {"preset_id": "22", "filter": "wipe(left)", "subtype": "8", "dur": "400"},
-    {"preset_id": "9",  "filter": "dissolve",   "subtype": "0", "dur": "400"},
-]
+function calculatePriceDa(pages) {
+  const n = Math.max(1, Number(pages) || 10);
+  if (n <= 10) return 1000;
+  return 1000 + Math.ceil((n - 10) / 5) * 200;
+}
 
-_REMBG_SESSION = None
+function isValidHttpsUrl(value) {
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
 
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
 
-def log_step(msg: str):
-    ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
-    print(f"[{ts}] {msg}", flush=True)
+function decodeBase64Utf8(b64) {
+  const clean = String(b64 || "").replace(/\s+/g, "");
+  const binary = atob(clean);
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder("utf-8").decode(bytes);
+}
 
+function detectImageMime(bytes, headerMime) {
+  if (headerMime && headerMime.startsWith("image/")) return headerMime;
+  if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return "image/png";
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  return "";
+}
 
-def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+function ghHeaders(token) {
+  return {
+    Accept: "application/vnd.github+json",
+    Authorization: `Bearer ${token}`,
+    "User-Agent": "haithem-agent",
+    "Content-Type": "application/json",
+  };
+}
 
+const TOOLS = [
+  {
+    functionDeclarations: [
+      {
+        name: "web_search",
+        description: "البحث الحي في الإنترنت لجلب أحدث الأخبار، الأسعار، المعلومات، والروابط من محرك البحث.",
+        parameters: { type: "OBJECT", properties: { query: { type: "STRING", description: "عبارة البحث المطلوبة في الإنترنت" } }, required: ["query"] },
+      },
+      {
+        name: "search_drive",
+        description: "البحث عن ملفات في Google Drive وإرجاع أسمائها وروابطها.",
+        parameters: { type: "OBJECT", properties: { query: { type: "STRING", description: "اسم الملف أو كلمة البحث" } }, required: ["query"] },
+      },
+      {
+        name: "search_gmail",
+        description: "البحث في رسائل Gmail ومعرفة العدد الإجمالي للرسائل غير المقروءة.",
+        parameters: { type: "OBJECT", properties: { query: { type: "STRING", description: "عبارة البحث مثل is:unread أو اسم المرسل" } }, required: ["query"] },
+      },
+      {
+        name: "send_email",
+        description: "إرسال بريد إلكتروني جديد عبر Gmail.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            to: { type: "STRING", description: "البريد الإلكتروني للمستلم" },
+            subject: { type: "STRING", description: "عنوان الرسالة" },
+            body: { type: "STRING", description: "نص الرسالة" },
+          },
+          required: ["to", "subject", "body"],
+        },
+      },
+      {
+        name: "get_calendar_events",
+        description: "قراءة مواعيد Google Calendar القادمة.",
+        parameters: { type: "OBJECT", properties: { days: { type: "NUMBER", description: "عدد الأيام القادمة للبحث فيها (الافتراضي 7)" } } },
+      },
+      {
+        name: "add_calendar_event",
+        description: "إضافة موعد جديد إلى Google Calendar.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            title: { type: "STRING", description: "عنوان الموعد" },
+            start_time: { type: "STRING", description: "وقت البداية بصيغة ISO" },
+            end_time: { type: "STRING", description: "وقت النهاية بصيغة ISO (اختياري)" },
+          },
+          required: ["title", "start_time"],
+        },
+      },
+      { name: "check_pc_status", description: "التحقق مما إذا كان حاسوب المستخدم الويندوز مشتعلاً ومتصلاً بالإنترنت حالياً أم منطفئاً." },
+      {
+        name: "see_pc_screen",
+        description: "التقاط لقطة شاشة حية من حاسوب المستخدم الويندوز وإرسالها إلى تيليغرام وتحليل محتواها بصرياً باستخدام Gemini Vision.",
+        parameters: { type: "OBJECT", properties: { question: { type: "STRING", description: "ما الذي يريد المستخدم فحصه في شاشة الحاسوب" } } },
+      },
+      {
+        name: "run_pc_shell",
+        description: "تنفيذ أمر CMD/Windows على حاسوب المستخدم المحلي.",
+        parameters: { type: "OBJECT", properties: { command: { type: "STRING", description: "أمر CMD/Windows صالح" } }, required: ["command"] },
+      },
+      {
+        name: "run_pc_browser",
+        description: "فتح صفحة ويب على حاسوب المستخدم عبر Playwright.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            url: { type: "STRING", description: "الرابط الكامل يبدأ بـ https://" },
+            action: { type: "STRING", description: "إما read أو open" },
+          },
+          required: ["url"],
+        },
+      },
+      {
+        name: "set_pc_url",
+        description: "حفظ أو تحديث رابط نفق Cloudflare Tunnel الخاص بحاسوب المستخدم.",
+        parameters: { type: "OBJECT", properties: { url: { type: "STRING", description: "رابط يبدأ بـ https://" } }, required: ["url"] },
+      },
+      {
+        name: "trigger_phone_action",
+        description: "إرسال أمر إلى هاتف المستخدم (Poco F7) عبر MacroDroid Webhook.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            cmd: { type: "STRING", description: "screen أو open أو url أو file" },
+            app: { type: "STRING" },
+            link: { type: "STRING" },
+            name: { type: "STRING" },
+            question: { type: "STRING" },
+          },
+          required: ["cmd"],
+        },
+      },
+      {
+        name: "set_phone_webhook",
+        description: "حفظ رابط MacroDroid Webhook الخاص بهاتف المستخدم (Poco F7).",
+        parameters: { type: "OBJECT", properties: { url: { type: "STRING" } }, required: ["url"] },
+      },
+      {
+        name: "build_app",
+        description: "تشغيل مجلس نماذج الذكاء الاصطناعي المتوازي (build.yml) على GitHub Actions.",
+        parameters: {
+          type: "OBJECT",
+          properties: { prompt: { type: "STRING" }, mode: { type: "STRING" } },
+          required: ["prompt"],
+        },
+      },
+      {
+        name: "produce_pptx_tiktok",
+        description: "تشغيل مصنع عروض PowerPoint وفيديوهات TikTok (tiktok_pptx_factory.yml) على GitHub Actions.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            mode: { type: "STRING", enum: ["produce", "report", "add_order"] },
+            topic: { type: "STRING" },
+            lang: { type: "STRING" },
+            pages: { type: "STRING" },
+            style: { type: "STRING" },
+            outline: { type: "STRING" },
+            client: { type: "STRING" },
+            paid: { type: "STRING" },
+            template: { type: "STRING" },
+            order_id: { type: "STRING" },
+          },
+        },
+      },
+      {
+        name: "create_test_tiktok_order",
+        description: "إنشاء طلب عميل تجريبي وحفظه في الذاكرة بحالة awaiting_payment.",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            client_handle: { type: "STRING" },
+            topic: { type: "STRING" },
+            lang: { type: "STRING" },
+            pages_hint: { type: "NUMBER" },
+            notes: { type: "STRING" },
+          },
+          required: ["topic"],
+        },
+      },
+      {
+        name: "get_tiktok_order",
+        description: "قراءة تفاصيل طلب عميل من الذاكرة.",
+        parameters: { type: "OBJECT", properties: { order_id: { type: "STRING" } } },
+      },
+      {
+        name: "confirm_tiktok_order_payment",
+        description: "تأكيد استلام الدفع لطلب عميل وتشغيل مصنع PPTX على GitHub Actions.",
+        parameters: { type: "OBJECT", properties: { order_id: { type: "STRING" } } },
+      },
+      {
+        name: "deliver_tiktok_order",
+        description: "تسجيل رابط Google Drive لطلب عميل وتحديث حالته إلى delivered.",
+        parameters: {
+          type: "OBJECT",
+          properties: { order_id: { type: "STRING" }, drive_url: { type: "STRING" } },
+          required: ["order_id", "drive_url"],
+        },
+      },
+      {
+        name: "run_autonomous_team",
+        description: "تشغيل أو استئناف أو اعتماد الفريق التنفيذي المستقل (team.yml).",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            action: { type: "STRING", enum: ["start", "resume", "approve", "status"] },
+            goal: { type: "STRING" },
+            project_slug: { type: "STRING" },
+            user_reply: { type: "STRING" },
+            max_steps: { type: "STRING" },
+          },
+          required: ["action"],
+        },
+      },
+      { name: "get_github_status", description: "قراءة الحالة الحقيقية لآخر تشغيلات GitHub Actions ومحتوى team_state.json.", parameters: { type: "OBJECT", properties: {} } },
+      { name: "read_project_file", description: "قراءة محتوى ملف داخل مجلد projects/ في مستودع GitHub.", parameters: { type: "OBJECT", properties: { path: { type: "STRING" } } } },
+      { name: "ask_groq", description: "توجيه سؤال إلى Groq فقط عندما يطلب المستخدم ذلك صراحةً.", parameters: { type: "OBJECT", properties: { prompt: { type: "STRING" } }, required: ["prompt"] } },
+      { name: "clear_memory", description: "مسح ذاكرة المحادثة الحالية والبدء من جديد." },
+    ],
+  },
+];
 
-def today_str() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
-
-
-def calculate_price_da(pages: int) -> int:
-    if pages <= 10:
-        return 1000
-    return 1000 + math.ceil((pages - 10) / 5) * 200
-
-
-def has_arabic(text: str) -> bool:
-    return bool(re.search(r"[\u0600-\u06FF]", str(text)))
-
-
-def shape_for_display(text: str) -> str:
-    s = str(text)
-    if has_arabic(s):
-        return get_display(arabic_reshaper.reshape(s))
-    return s
-
-
-def smart_truncate(text: str, max_len: int) -> str:
-    s = re.sub(r"\s+", " ", str(text or "")).strip()
-    if len(s) <= max_len:
-        return s
-    cut = s[:max_len].rsplit(" ", 1)[0].strip(" ,;:-—")
-    return cut if len(cut) >= int(max_len * 0.55) else s[:max_len].strip()
-
-
-def _fix_hashtag_spacing(text: str) -> str:
-    s = str(text or "")
-    s = re.sub(r"(\S)#", r"\1 #", s)
-    s = re.sub(r"[ \t]{2,}", " ", s)
-    return s.strip()
-
-
-def find_font(bold: bool = True) -> str:
-    preferred = (
-        ["Tajawal-Bold.ttf", "Cairo-Bold.ttf", "NotoSansArabic-Bold.ttf", "DejaVuSans-Bold.ttf"]
-        if bold else
-        ["Tajawal-Regular.ttf", "Cairo-Regular.ttf", "NotoSansArabic-Regular.ttf", "DejaVuSans.ttf"]
-    )
-    for pat in preferred:
-        for base in (Path("/usr/share/fonts"), Path.home() / ".local/share/fonts", Path("C:/Windows/Fonts")):
-            if base.exists():
-                found = list(base.rglob(pat))
-                if found:
-                    return str(found[0])
-    return ""
-
-
-def load_pil_font(size: int, bold: bool = True):
-    fp = find_font(bold=bold)
-    if fp:
-        try:
-            return ImageFont.truetype(fp, size)
-        except Exception:
-            pass
-    return ImageFont.load_default()
-
-
-def draw_centered_text(canvas: Image.Image, center_x: int, center_y: int, text: str, font, fill: tuple):
-    draw = ImageDraw.Draw(canvas)
-    shaped = shape_for_display(text)
-    bbox = draw.textbbox((0, 0), shaped, font=font)
-    w = bbox[2] - bbox[0]
-    h = bbox[3] - bbox[1]
-    txt_layer = Image.new("RGBA", (w + 24, h + 24), (0, 0, 0, 0))
-    td = ImageDraw.Draw(txt_layer)
-    td.text((12 - bbox[0], 12 - bbox[1]), shaped, font=font, fill=(fill[0], fill[1], fill[2], 255))
-    canvas.paste(txt_layer, (center_x - txt_layer.width // 2, center_y - txt_layer.height // 2), txt_layer)
-
-
-def load_log() -> dict:
-    OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
-    if LOG_FILE.exists():
-        try:
-            return json.loads(LOG_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return {"projects": [], "orders": []}
-
-
-def save_log(data: dict):
-    OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
-    LOG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-# ================= إدارة مكتبة القوالب =================
-def list_template_files(templates_dir: Path = TEMPLATES_DIR) -> list[Path]:
-    if not templates_dir.exists():
-        return []
-    return sorted(
-        p for p in templates_dir.glob("*.pptx")
-        if p.is_file()
-        and not p.name.startswith("~$")
-        and "(1)" not in p.name
-        and "(3)" not in p.name
-    )
-
-
-def pick_template_file(last_template: str = "", templates_dir: Path = TEMPLATES_DIR) -> Path | None:
-    files = list_template_files(templates_dir)
-    if not files:
-        return None
-    pool = [f for f in files if f.name != last_template] if len(files) > 1 else files
-    return random.choice(pool)
-
-
-def _find_shape_ci(slide, name: str):
-    target = name.strip().upper()
-    for shp in slide.shapes:
-        if (shp.name or "").strip().upper() == target:
-            return shp
-    return None
-
-
-def _set_text_keep_style(shape, text: str, is_rtl: bool = False):
-    if not shape.has_text_frame:
-        return
-    tf = shape.text_frame
-    lines = str(text).splitlines() if text else [""]
-    p0 = tf.paragraphs[0] if tf.paragraphs else tf.add_paragraph()
-    r0 = p0.runs[0] if p0.runs else None
-    fname = r0.font.name if r0 else None
-    fsize = r0.font.size if r0 else None
-    fbold = r0.font.bold if r0 else None
-    fcolor = None
-    if r0 and r0.font.color and r0.font.color.type is not None:
-        try:
-            fcolor = r0.font.color.rgb
-        except Exception:
-            fcolor = None
-    for extra in list(tf.paragraphs)[1:]:
-        parent = extra._p.getparent()
-        if parent is not None:
-            parent.remove(extra._p)
-    for idx, line in enumerate(lines):
-        p = p0 if idx == 0 else tf.add_paragraph()
-        p.text = ""
-        if is_rtl:
-            pPr = p._p.get_or_add_pPr()
-            pPr.set("rtl", "1")
-            if p.alignment != PP_ALIGN.CENTER:
-                p.alignment = PP_ALIGN.RIGHT
-        run = p.add_run()
-        run.text = line
-        if is_rtl:
-            run.font.name = "Tajawal"
-        elif fname:
-            run.font.name = fname
-        if fsize:
-            run.font.size = Pt(fsize.pt)
-        if fbold is not None:
-            run.font.bold = fbold
-        if fcolor is not None:
-            try:
-                run.font.color.rgb = fcolor
-            except Exception:
-                pass
-
-
-def trim_slides_to(prs: Presentation, keep_count: int, keep_last: bool = True):
-    total = len(prs.slides)
-    keep_count = max(1, min(int(keep_count), total))
-    if keep_count >= total:
-        return
-    sldIdLst = prs.slides._sldIdLst
-    if keep_last and keep_count >= 2:
-        remove_indices = list(range(keep_count - 1, total - 1))
-    else:
-        remove_indices = list(range(keep_count, total))
-
-    for idx in reversed(remove_indices):
-        sldId = sldIdLst[idx]
-        rId = sldId.rId
-        sldIdLst.remove(sldId)
-        if rId in prs.part.rels:
-            prs.part.drop_rel(rId)
-
-
-def _fill_table_placeholder(slide, tbl_data: dict, is_rtl: bool):
-    shp = _find_shape_ci(slide, "TABLE_PLACEHOLDER")
-    if shp is None or not shp.has_table:
-        return
-    table = shp.table
-    headers = (tbl_data.get("headers") or ["Criteria", "Option A", "Option B"])[:3]
-    rows = [r[:3] for r in (tbl_data.get("rows") or []) if isinstance(r, list) and r][:3]
-    if is_rtl:
-        headers = list(reversed(headers))
-        rows = [list(reversed(r)) for r in rows]
-
-    for c_i in range(min(len(headers), len(table.columns))):
-        _set_text_keep_style(table.cell(0, c_i), smart_truncate(headers[c_i], 28), is_rtl=is_rtl)
-    for r_i, r_vals in enumerate(rows, start=1):
-        if r_i >= len(table.rows):
-            break
-        for c_i in range(min(len(r_vals), len(table.columns))):
-            _set_text_keep_style(table.cell(r_i, c_i), smart_truncate(r_vals[c_i], 34), is_rtl=is_rtl)
-
-
-def _replace_pic_keep_order(slide, target_name: str, img_path: Path | None, fallback_idx: int = 0):
-    if not img_path or not img_path.exists():
-        return
-    shape = _find_shape_ci(slide, target_name)
-    if shape is None:
-        pics = [s for s in slide.shapes if isinstance(s, Picture)]
-        if pics and fallback_idx < len(pics):
-            shape = pics[fallback_idx]
-    if shape is None:
-        return
-    left, top, width, height = shape.left, shape.top, shape.width, shape.height
-    sp = shape._element
-    parent = sp.getparent()
-    if parent is None:
-        return
-    pos = list(parent).index(sp)
-    parent.remove(sp)
-    new_pic = slide.shapes.add_picture(str(img_path), left, top, width=width, height=height)
-    np_el = new_pic._element
-    if np_el.getparent() is not None:
-        np_el.getparent().remove(np_el)
-    parent.insert(pos, np_el)
-
-
-def _repair_json_text(txt: str) -> str:
-    s = txt.strip()
-    s = re.sub(r",\s*([}\]])", r"\1", s)
-    s = re.sub(r'("|\d|true|false|null|\}|\])\s*\n\s*(")', r"\1,\n\2", s)
-    s = re.sub(r'(\})\s*\n\s*(\{)', r"\1,\n\2", s)
-    s = re.sub(r'(")\s*\n\s*(\[|\{)', r"\1,\n\2", s)
-    open_braces = s.count("{") - s.count("}")
-    open_brackets = s.count("[") - s.count("]")
-    if open_brackets > 0:
-        s += "]" * open_brackets
-    if open_braces > 0:
-        s += "}" * open_braces
-    s = re.sub(r",\s*([}\]])", r"\1", s)
-    return s
-
-
-def parse_json_safe(raw: str) -> dict:
-    txt = (raw or "").strip()
-    fence = re.search(r"```(?:json)?\s*(\{.*)\s*```", txt, flags=re.DOTALL)
-    if fence:
-        txt = fence.group(1).strip()
-    start, end = txt.find("{"), txt.rfind("}")
-    if start != -1:
-        txt = txt[start:end + 1] if (end != -1 and end > start) else txt[start:]
-    try:
-        return json.loads(txt)
-    except Exception:
-        repaired = _repair_json_text(txt)
-        try:
-            return json.loads(repaired)
-        except Exception:
-            slides_match = re.search(r'"slides"\s*:\s*\[(.*)', repaired, flags=re.DOTALL)
-            if slides_match:
-                chunk = slides_match.group(1)
-                last_obj = chunk.rfind("}")
-                if last_obj != -1:
-                    candidate = '{"slides":[' + re.sub(r",\s*$", "", chunk[:last_obj + 1]) + "]}"
-                    return json.loads(_repair_json_text(candidate))
-            raise
-
-
-# ================= البحث الحقيقي + جلب الصور (Tavily) =================
-def tavily_search(query: str, max_results: int = 4, include_images: bool = False) -> tuple[str, list[str], list[str]]:
-    if not TAVILY_API_KEY or not query:
-        return "No live web search available.", [], []
-    payload = {
-        "api_key": TAVILY_API_KEY,
-        "query": query,
-        "search_depth": "basic",
-        "max_results": max_results,
-        "include_answer": True,
-        "include_images": include_images,
+export default {
+  async fetch(request, env, ctx) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
-    req = urllib.request.Request("https://api.tavily.com/search", data=json.dumps(payload).encode(), headers=UA_HEADERS)
-    try:
-        with urllib.request.urlopen(req, timeout=15) as res:
-            data = json.loads(res.read().decode("utf-8", errors="ignore"))
-        facts = [f"Summary: {data['answer']}"] if data.get("answer") else []
-        refs = []
-        for r in data.get("results", [])[:max_results]:
-            facts.append(f"- {r.get('title')}: {str(r.get('content', ''))[:240]}")
-            if r.get("url"):
-                refs.append(f"{smart_truncate(r.get('title', 'Source'), 62)} | {r['url']}")
-        imgs = [u for u in (data.get("images") or []) if isinstance(u, str) and u.startswith("http")]
-        return "\n".join(facts)[:2200], refs, imgs
-    except Exception as e:
-        log_step(f"[TAVILY_WARN] {e}")
-        return "Web search unavailable.", [], []
 
-
-def download_valid_image(url: str, out_path: Path, min_w: int = 640) -> Path | None:
-    low_url = (url or "").lower()
-    if any(host in low_url for host in WATERMARK_HOSTS):
-        return None
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": UA_HEADERS["User-Agent"]})
-        with urllib.request.urlopen(req, timeout=12) as res:
-            raw = res.read()
-        im = Image.open(io.BytesIO(raw)).convert("RGB")
-        if im.width < min_w or im.height < 360:
-            return None
-        im.save(out_path, format="JPEG", quality=92)
-        return out_path
-    except Exception:
-        return None
-
-
-def make_fullbleed_bg(src_img: Path, out_path: Path, dark_rgb: tuple, direction: str = "bottom") -> Path:
-    im = Image.open(src_img).convert("RGB")
-    im = ImageOps.fit(im, (1920, 1080), method=Image.Resampling.LANCZOS)
-    overlay = Image.new("RGBA", (1920, 1080), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(overlay)
-    r, g, b = dark_rgb
-    if direction == "bottom":
-        for y in range(1080):
-            alpha = int(95 + 150 * ((y / 1080) ** 1.25))
-            draw.line([(0, y), (1920, y)], fill=(r, g, b, min(240, alpha)))
-    elif direction == "left":
-        for x in range(1920):
-            alpha = int(235 * (1 - (x / 1920)) ** 1.1) + 45
-            draw.line([(x, 0), (x, 1080)], fill=(r, g, b, min(242, alpha)))
-    elif direction == "center":
-        draw.rectangle([0, 0, 1920, 1080], fill=(r, g, b, 178))
-    else:
-        for x in range(1920):
-            alpha = int(235 * ((x / 1920) ** 1.1)) + 45
-            draw.line([(x, 0), (x, 1080)], fill=(r, g, b, min(242, alpha)))
-    merged = Image.alpha_composite(im.convert("RGBA"), overlay).convert("RGB")
-    merged.save(out_path, format="JPEG", quality=92)
-    return out_path
-
-
-def _cutout_worker(src_img: Path, out_path: Path) -> Path | None:
-    global _REMBG_SESSION
-    from rembg import remove, new_session
-    if _REMBG_SESSION is None:
-        _REMBG_SESSION = new_session("u2netp")
-    raw = src_img.read_bytes()
-    cut = remove(raw, session=_REMBG_SESSION)
-    im = Image.open(io.BytesIO(cut)).convert("RGBA")
-    bbox = im.getbbox()
-    if not bbox:
-        return None
-    im = im.crop(bbox)
-    if im.width < 140 or im.height < 140:
-        return None
-
-    sample = im.resize((64, 64), Image.Resampling.BILINEAR)
-    pixels = list(sample.getdata())
-    opaque = [(r, g, b) for r, g, b, a in pixels if a > 80]
-    if len(opaque) < 250:
-        return None
-    white_ratio = sum(1 for r, g, b in opaque if r > 225 and g > 225 and b > 225) / len(opaque)
-    if white_ratio > 0.65:
-        log_step(f"[REMBG_REJECT] Too bright/white blob (white_ratio={white_ratio:.2f})")
-        return None
-
-    im.save(out_path, format="PNG")
-    return out_path
-
-
-def make_cutout_png(src_img: Path, out_path: Path, timeout_sec: int = 45) -> Path | None:
-    try:
-        with ThreadPoolExecutor(max_workers=1) as ex:
-            fut = ex.submit(_cutout_worker, src_img, out_path)
-            return fut.result(timeout=timeout_sec)
-    except FuturesTimeoutError:
-        log_step(f"[REMBG_TIMEOUT] Skipped cutout after {timeout_sec}s")
-        return None
-    except Exception as e:
-        log_step(f"[REMBG_WARN] {e}")
-        return None
-
-
-def generate_cf_image(prompt: str, theme: dict, out_path: Path, isolated_object: bool = False) -> Path | None:
-    if out_path.exists() and out_path.stat().st_size > 5000:
-        return out_path
-    if not (CF_API_TOKEN and CF_ACCOUNT_ID and prompt):
-        return None
-    if isolated_object:
-        full_prompt = (
-            f"single centered hyper-detailed 3D industrial product render of {prompt[:140]}, "
-            f"rich dark metallic carbon and vibrant colored mechanical details, strong contrast, NO white glow, "
-            f"isolated on plain solid #E5E7EB studio backdrop, sharp silhouette, no text"
-        )
-    else:
-        full_prompt = f"cinematic wide editorial photograph of {prompt[:200]}, {theme['palette_prompt']}, dramatic lighting, ultra sharp, no text, no letters, no watermark"
-    headers = {"Authorization": f"Bearer {CF_API_TOKEN}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
-    for model in ("@cf/black-forest-labs/flux-1-schnell", "@cf/stabilityai/stable-diffusion-xl-base-1.0"):
-        url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/{model}"
-        req = urllib.request.Request(url, data=json.dumps({"prompt": full_prompt[:420]}).encode(), headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=35) as res:
-                raw = res.read()
-                ctype = (res.headers.get("Content-Type") or "").lower()
-            if "application/json" in ctype or raw.lstrip().startswith(b"{"):
-                b64 = json.loads(raw.decode("utf-8", errors="ignore")).get("result", {}).get("image")
-                if not b64:
-                    continue
-                img_bytes = base64.b64decode(b64)
-            else:
-                img_bytes = raw
-            out_path.write_bytes(img_bytes)
-            return out_path
-        except Exception as e:
-            log_step(f"[CF_IMG_ERR] {model}: {e}")
-    return None
-
-
-def fetch_or_generate_photo(query: str, theme: dict, out_path: Path, prefer_real: bool = True) -> Path | None:
-    if out_path.exists() and out_path.stat().st_size > 5000:
-        return out_path
-    if prefer_real and TAVILY_API_KEY and query:
-        _, _, imgs = tavily_search(f"{query} cinematic high resolution photography", max_results=3, include_images=True)
-        for u in imgs[:5]:
-            got = download_valid_image(u, out_path)
-            if got:
-                return got
-    return generate_cf_image(query, theme, out_path)
-
-
-def prefetch_all_media_parallel(plan: dict, work_dir: Path):
-    theme = plan["theme"]
-    tasks = [
-        ("cf_isolated", plan.get("hero_object_prompt", plan.get("title", "")), work_dir / "hero_raw.png"),
-        ("cf_photo", plan.get("cover_photo_query", plan.get("title", "")), work_dir / "cover_raw.jpg"),
-    ]
-    for idx, sl in enumerate(plan.get("slides", []), start=2):
-        layout = sl.get("layout", "")
-        h_txt = smart_truncate(sl.get("heading", ""), 60)
-        if layout == "section_divider":
-            tasks.append(("photo", sl.get("photo_query", h_txt), work_dir / f"div_raw_{idx}.jpg"))
-        elif layout == "full_bleed_hero":
-            tasks.append(("photo", sl.get("photo_query", h_txt), work_dir / f"fb_raw_{idx}.jpg"))
-
-    def _run(task):
-        kind, q, path = task
-        if path.exists() and path.stat().st_size > 5000:
-            return
-        if kind == "cf_isolated":
-            generate_cf_image(q, theme, path, isolated_object=True)
-        elif kind == "cf_photo":
-            generate_cf_image(q, theme, path, isolated_object=False)
-        else:
-            fetch_or_generate_photo(q, theme, path, prefer_real=True)
-
-    log_step(f"[MEDIA] Prefetching {len(tasks)} media assets in parallel...")
-    with ThreadPoolExecutor(max_workers=5) as ex:
-        futs = [ex.submit(_run, t) for t in tasks]
-        try:
-            for f in as_completed(futs, timeout=85):
-                try:
-                    f.result(timeout=5)
-                except Exception as e:
-                    log_step(f"[PREFETCH_WARN] {e}")
-        except FuturesTimeoutError:
-            log_step("[PREFETCH_TIMEOUT] Continuing with downloaded media assets.")
-
-
-# ================= محرك مجلس النماذج =================
-def pick_openai_model(models_url: str, api_key: str, fallback: str, preferred_patterns: tuple) -> str:
-    try:
-        req = urllib.request.Request(models_url, headers={"Authorization": f"Bearer {api_key}", "User-Agent": UA_HEADERS["User-Agent"]})
-        with urllib.request.urlopen(req, timeout=8) as res:
-            data = json.loads(res.read().decode("utf-8", errors="ignore"))
-        models = [m["id"] for m in data.get("data", []) if m.get("id") and not re.search(r"whisper|tts|guard|embed|moderation|audio|vision|rerank|reward|parse|cosmos", m["id"], re.I)]
-        for pattern in preferred_patterns:
-            for m in models:
-                if re.search(pattern, m, re.I):
-                    return m
-        if models:
-            return models[0]
-    except Exception:
-        pass
-    return fallback
-
-
-def call_openai_json(
-    url: str,
-    api_key: str,
-    model: str,
-    prompt: str,
-    extra_headers=None,
-    timeout: int = 22,
-    use_json_format: bool = True,
-) -> dict:
-    headers = dict(UA_HEADERS)
-    headers["Authorization"] = f"Bearer {api_key}"
-    if extra_headers:
-        headers.update(extra_headers)
-    payload = {
-        "model": model,
-        "messages": [{"role": "user", "content": prompt + "\nReturn ONLY valid JSON."}],
-        "temperature": 0.55,
+    if (request.method !== "POST") {
+      return new Response("Haithem Agent is running!", { status: 200, headers: CORS_HEADERS });
     }
-    if use_json_format:
-        payload["response_format"] = {"type": "json_object"}
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as res:
-            content = json.loads(res.read().decode("utf-8", errors="ignore"))["choices"][0]["message"]["content"]
-        return parse_json_safe(content)
-    except urllib.error.HTTPError as e:
-        if use_json_format and e.code in (400, 422):
-            return call_openai_json(url, api_key, model, prompt, extra_headers=extra_headers, timeout=timeout, use_json_format=False)
-        raise
 
-
-def call_gemini_json(prompt: str, timeout: int = 28) -> dict:
-    model_name = "models/gemini-2.5-flash"
-    try:
-        list_req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", headers={"User-Agent": UA_HEADERS["User-Agent"]})
-        with urllib.request.urlopen(list_req, timeout=8) as r:
-            models = json.loads(r.read().decode()).get("models", [])
-        model_name = next((m["name"] for m in models if "generateContent" in (m.get("supportedGenerationMethods") or []) and re.search(r"flash", m.get("name", ""), re.I) and not re.search(r"tts|image|audio|embedding|live", m.get("name", ""), re.I)), model_name)
-    except Exception:
-        pass
-    url = f"https://generativelanguage.googleapis.com/v1beta/{model_name}:generateContent?key={GEMINI_API_KEY}"
-    payload = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.6, "responseMimeType": "application/json"}}
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=UA_HEADERS)
-    with urllib.request.urlopen(req, timeout=timeout) as res:
-        data = json.loads(res.read().decode("utf-8", errors="ignore"))
-    return parse_json_safe(data["candidates"][0]["content"]["parts"][0]["text"])
-
-
-def _invoke_provider(provider: str, prompt: str) -> dict:
-    if provider == "gemini" and GEMINI_API_KEY:
-        return call_gemini_json(prompt, timeout=28)
-    if provider == "sambanova" and SAMBANOVA_API_KEY:
-        m = pick_openai_model("https://api.sambanova.ai/v1/models", SAMBANOVA_API_KEY, "Meta-Llama-3.3-70B-Instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
-        return call_openai_json("https://api.sambanova.ai/v1/chat/completions", SAMBANOVA_API_KEY, m, prompt, timeout=24)
-    if provider == "groq" and GROQ_API_KEY:
-        m = pick_openai_model("https://api.groq.com/openai/v1/models", GROQ_API_KEY, "llama-3.3-70b-versatile", (r"llama-4", r"qwen", r"llama-3\.3", r"deepseek"))
-        return call_openai_json("https://api.groq.com/openai/v1/chat/completions", GROQ_API_KEY, m, prompt, timeout=20)
-    if provider == "nvidia" and NVIDIA_API_KEY:
-        m = pick_openai_model("https://integrate.api.nvidia.com/v1/models", NVIDIA_API_KEY, "meta/llama-3.3-70b-instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
-        return call_openai_json("https://integrate.api.nvidia.com/v1/chat/completions", NVIDIA_API_KEY, m, prompt, timeout=24)
-    if provider == "openrouter" and OPENROUTER_API_KEY:
-        return call_openai_json(
-            "https://openrouter.ai/api/v1/chat/completions",
-            OPENROUTER_API_KEY,
-            "openrouter/free",
-            prompt,
-            {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem PPTX Factory"},
-            timeout=18,
-            use_json_format=False,
-        )
-    if provider == "cloudflare" and CF_API_TOKEN and CF_ACCOUNT_ID:
-        return call_openai_json(
-            f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/v1/chat/completions",
-            CF_API_TOKEN,
-            "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-            prompt,
-            timeout=20,
-            use_json_format=False,
-        )
-    raise RuntimeError(f"{provider} not configured")
-
-
-def ask_llm_json(prompt: str, order: tuple = ("groq", "cloudflare", "nvidia", "gemini", "openrouter")) -> dict:
-    errors = []
-    for provider in order:
-        try:
-            return _invoke_provider(provider, prompt)
-        except Exception as e:
-            err_str = str(e)
-            if "503" in err_str or "429" in err_str:
-                log_step(f"[LLM_RETRY_503] {provider} transient error; retrying once in 1.5s...")
-                time.sleep(1.5)
-                try:
-                    return _invoke_provider(provider, prompt)
-                except Exception as e2:
-                    e = e2
-                    err_str = str(e2)
-            if provider != "openrouter" and (isinstance(e, json.JSONDecodeError) or "JSON" in err_str or "delimiter" in err_str):
-                log_step(f"[LLM_RETRY_JSON] {provider} JSON parse failed; retrying once with compact output...")
-                compact_prompt = prompt + "\nIMPORTANT: Keep all strings concise (max 8 words) and strictly escape quotes so JSON is 100% valid."
-                try:
-                    return _invoke_provider(provider, compact_prompt)
-                except Exception as e2:
-                    e = e2
-            errors.append(f"{provider}: {e}")
-            log_step(f"[LLM_FALLBACK] {provider} failed: {e}")
-            time.sleep(0.3)
-    raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
-
-
-# ================= محرك الرسوم البيانية =================
-def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path | None:
-    labels = chart_data.get("labels") or []
-    values = chart_data.get("values") or []
-    if not labels or not values or len(labels) != len(values):
-        return None
-    try:
-        chart_type = str(chart_data.get("type", "bar")).lower()
-        bg_hex = "#%02x%02x%02x" % theme["bg"]
-        acc_hex = "#%02x%02x%02x" % theme["accent"]
-        txt_hex = "#%02x%02x%02x" % theme["text"]
-        mut_hex = "#%02x%02x%02x" % theme["muted"]
-        font_path = find_font(bold=True)
-        fp = font_manager.FontProperties(fname=font_path) if font_path else None
-
-        shaped_labels = [shape_for_display(smart_truncate(str(lb), 16)) for lb in labels[:5]]
-
-        def _clean_num(val) -> float:
-            m = re.search(r"-?\d+(?:\.\d+)?", str(val).replace(",", ""))
-            return float(m.group(0)) if m else 0.0
-
-        num_vals = [_clean_num(v) for v in values[:5]]
-        title_str = shape_for_display(smart_truncate(chart_data.get("title", ""), 46))
-
-        fig, ax = plt.subplots(figsize=(7.2, 4.4), dpi=180)
-        fig.patch.set_facecolor(bg_hex)
-        ax.set_facecolor(bg_hex)
-
-        if chart_type == "donut" and all(v >= 0 for v in num_vals) and sum(num_vals) > 0:
-            max_i = num_vals.index(max(num_vals))
-            colors = [acc_hex if i == max_i else (mut_hex if i % 2 == 0 else "#%02x%02x%02x" % theme["line"]) for i in range(len(num_vals))]
-            _, texts = ax.pie(
-                num_vals, labels=shaped_labels, colors=colors, startangle=140,
-                wedgeprops=dict(width=0.38, edgecolor=bg_hex, linewidth=2),
-                textprops=dict(color=txt_hex, fontsize=11),
-            )
-            if fp:
-                for t in texts:
-                    t.set_fontproperties(fp)
-            top_pct = round(100 * max(num_vals) / sum(num_vals))
-            ax.text(0, 0, f"{top_pct}%", ha="center", va="center", color=acc_hex, fontsize=28, fontweight="bold")
-        elif chart_type == "line":
-            ax.plot(shaped_labels, num_vals, color=acc_hex, linewidth=3.2, marker="o", markersize=8, markerfacecolor=bg_hex, markeredgewidth=2.5)
-            ax.fill_between(range(len(num_vals)), num_vals, min(num_vals) * 0.85, color=acc_hex, alpha=0.14)
-            ax.grid(axis="y", linestyle="--", alpha=0.2, color=txt_hex)
-            ax.tick_params(colors=txt_hex, labelsize=10)
-            if fp:
-                for tick in ax.get_xticklabels():
-                    tick.set_fontproperties(fp)
-                    tick.set_fontsize(11)
-            for spine in ("top", "right"):
-                ax.spines[spine].set_visible(False)
-            for spine in ("bottom", "left"):
-                ax.spines[spine].set_color(mut_hex)
-            for i, val in enumerate(num_vals):
-                ax.text(i, val, f" {val:g}", ha="center", va="bottom", color=txt_hex, fontsize=11, fontweight="bold")
-        else:
-            max_v = max(num_vals)
-            bar_colors = [acc_hex if v == max_v else mut_hex for v in num_vals]
-            bars = ax.bar(shaped_labels, num_vals, color=bar_colors, width=0.52, edgecolor="none")
-            ax.grid(axis="y", linestyle="--", alpha=0.18, color=txt_hex)
-            ax.set_axisbelow(True)
-            ax.tick_params(colors=txt_hex, labelsize=10)
-            if fp:
-                for tick in ax.get_xticklabels():
-                    tick.set_fontproperties(fp)
-                    tick.set_fontsize(11)
-            for spine in ("top", "right"):
-                ax.spines[spine].set_visible(False)
-            for spine in ("bottom", "left"):
-                ax.spines[spine].set_color(mut_hex)
-            for bar, val in zip(bars, num_vals):
-                ax.text(bar.get_x() + bar.get_width() / 2, val, f"{val:g}", ha="center", va="bottom", color=txt_hex, fontsize=11, fontweight="bold")
-
-        if fp:
-            ax.set_title(title_str, color=txt_hex, fontproperties=fp, fontsize=14, pad=14)
-        else:
-            ax.set_title(title_str, color=txt_hex, fontsize=13, pad=14)
-
-        plt.tight_layout()
-        plt.savefig(out_path, facecolor=bg_hex)
-        plt.close(fig)
-        return out_path
-    except Exception as e:
-        log_step(f"[CHART_ERR] {e}")
-        return None
-
-
-# ================= الوكلاء =================
-def agent_trend_scout(custom_topic: str, custom_lang: str, used_topics: list[str]) -> dict:
-    lang = custom_lang or random.choice(["Arabic", "French", "English"])
-    if custom_topic:
-        return {"chosen_topic": custom_topic, "language": lang, "angle": "Editorial slide showcase", "music_query": "lofi chill beat"}
-
-    trend_facts, _, _ = tavily_search("TikTok viral PowerPoint presentation design trends students 2026 aesthetic hooks", max_results=3)
-    comp_facts, _, _ = tavily_search("مواضيع بحوث جامعية مطلوبة 2026 تصميم عروض بوربوينت تيك توك الجزائر", max_results=3)
-    avoid = ", ".join(used_topics[-12:]) or "None"
-
-    prompt = f"""You are a TikTok Growth & Competitor Analyst for a PowerPoint design studio in Algeria.
-Findings:
-{trend_facts}
-{comp_facts}
-
-Target language: {lang}
-Avoid repeating: {avoid}
-
-Choose a SPECIFIC, visually iconic university/business topic with a concrete physical 3D object.
-Audience rule: Keep topics politically neutral and appealing to Algerian university students and professionals.
-Return strictly valid JSON:
-{{
-  "chosen_topic": "Specific compelling topic in {lang}",
-  "language": "{lang}",
-  "angle": "Why this visual showcase stops viewers from scrolling",
-  "music_query": "2-to-4 word English music mood label"
-}}"""
-    return ask_llm_json(prompt)
-
-
-def agent_art_director(trend_brief: dict, pages: int, last_style_name: str = "") -> dict:
-    lang = trend_brief["language"]
-    topic = trend_brief["chosen_topic"]
-    total_content = max(4, pages - 2)
-    use_dividers = pages > 12
-    num_chapters = 1 if pages <= 10 else max(2, min(6, round(total_content / 5.5)))
-
-    styles_desc = "\n".join(f"- {s['name']} ({'Light' if s['is_light'] else 'Dark'} | {s['archetype']}): best for {s['best_for']}" for s in DESIGN_STYLES)
-    prompt = f"""You are the Chief Art Director & Presentation Architect for an Algerian design agency.
-Topic: {topic}
-Language: {lang}
-Total slides requested: {pages} (Cover + {total_content} content slides + References)
-Chapters to plan: {num_chapters}
-Available Design Schools (MUST pick a DIFFERENT style from '{last_style_name}' so every deck looks fresh):
-{styles_desc}
-
-Return strictly valid JSON:
-{{
-  "chosen_style": "Exact style name from the list above",
-  "hero_word": "1-2 giant dramatic words in {lang} for the cover",
-  "title": "Sharp modern title in {lang} (max 6 words)",
-  "subtitle": "Concrete value subtitle in {lang} (max 10 words)",
-  "cover_speaker_notes": "2-3 natural spoken sentences in {lang} to open the presentation",
-  "language": "{lang}",
-  "cover_photo_query": "2-to-5 word English real photo search query for cover",
-  "hero_object_prompt": "Single concrete dark/colorful physical 3D object representing {topic} (avoid abstract glowing orbs)",
-  "tiktok_caption": "Clean caption in {lang} (1-2 lines), NO prices, invite viewers to click the link in bio to order, 4 hashtags separated by single spaces (e.g. #Tag1 #Tag2 #Tag3 #الجزائر) including #الجزائر (NEVER mention other countries)",
-  "chapters": [
-    {{
-      "chapter_num": 1,
-      "chapter_title": "Short chapter title in {lang} (max 5 words)",
-      "search_query": "Specific research query for real 2025-2026 facts & stats in this chapter",
-      "photo_query": "English photo query for chapter divider background"
-    }}
-  ]
-}}
-Generate exactly {num_chapters} distinct chapters."""
-    blueprint = ask_llm_json(prompt)
-
-    chosen_name = str(blueprint.get("chosen_style", "")).strip()
-    style = next((s for s in DESIGN_STYLES if s["name"].lower() == chosen_name.lower() and s["name"] != last_style_name), None)
-    if not style:
-        pool = [s for s in DESIGN_STYLES if s["name"] != last_style_name] or DESIGN_STYLES
-        style = random.choice(pool)
-
-    blueprint["theme"] = style
-    blueprint["use_dividers"] = use_dividers
-    blueprint["trend_brief"] = trend_brief
-    chapters = blueprint.get("chapters") or [{"chapter_num": 1, "chapter_title": topic, "search_query": f"{topic} statistics 2025 2026", "photo_query": topic}]
-    blueprint["chapters"] = chapters[:num_chapters]
-    return blueprint
-
-
-def generate_all_slides_by_chapter(blueprint: dict, pages: int) -> tuple[list[dict], list[str]]:
-    lang = blueprint["language"]
-    topic = blueprint["trend_brief"]["chosen_topic"]
-    chapters = blueprint["chapters"]
-    use_dividers = blueprint["use_dividers"]
-    total_content = max(4, pages - 2)
-    slides_budget = max(len(chapters) * 2, total_content - (len(chapters) if use_dividers else 0))
-
-    base_per_ch = slides_budget // len(chapters)
-    rem = slides_budget % len(chapters)
-    all_slides, all_refs = [], []
-
-    for idx, ch in enumerate(chapters):
-        ch_count = base_per_ch + (1 if idx < rem else 0)
-        ch_title = ch.get("chapter_title", f"Section {idx+1}")
-        log_step(f"[CHAPTER {idx+1}/{len(chapters)}] Researching & writing {ch_count} slides: {ch_title}")
-        facts, refs, _ = tavily_search(ch.get("search_query") or f"{topic} {ch_title} 2025 2026", max_results=3)
-        for r in refs:
-            if r not in all_refs:
-                all_refs.append(r)
-
-        if use_dividers:
-            all_slides.append({
-                "layout": "section_divider",
-                "chapter_num": idx + 1,
-                "chapter_title": ch_title,
-                "heading": ch_title,
-                "photo_query": ch.get("photo_query") or ch_title or topic,
-                "speaker_notes": f"Introduction to section {idx+1}: {ch_title}.",
-            })
-
-        morph_rule = (
-            "Slides 1, 2, 3 of this chapter MUST use layouts: 'morph_right', 'morph_left', 'morph_center_split' in that exact order. "
-            if idx == 0 and ch_count >= 3 else
-            "Do NOT use morph_right/morph_left/morph_center_split. "
-        )
-
-        prompt = f"""You are a Senior Presentation Writer crafting Chapter {idx+1}: "{ch_title}" for a deck on "{topic}".
-Language: {lang}
-Verified Research Facts:
-{facts}
-
-STRICT RULES:
-- Generate EXACTLY {ch_count} slides for this chapter.
-- {morph_rule}Mix layouts: full_bleed_hero, kpi_floating, chart, timeline_clean, comparison_table, big_quote. Never repeat the same layout twice in a row.
-- Every heading: MAX 5 words.
-- Every bullet: 6 to 11 concrete words.
-- NEVER leave any card `body` or `bullets` empty.
-- Every `chart` slide MUST include 3 concise analytical `bullets`.
-- Every slide MUST include `speaker_notes`: 2-3 clear spoken sentences in {lang}.
-- AUDIENCE SAFETY (Algeria): Keep examples neutral, technical, or relevant to Algeria/Europe/Arab world.
-
-Return strictly valid JSON:
-{{
-  "slides": [
-    {{
-      "layout": "full_bleed_hero | kpi_floating | chart | timeline_clean | comparison_table | big_quote | morph_right | morph_left | morph_center_split",
-      "heading": "Max 5 words",
-      "speaker_notes": "2-3 clear spoken sentences in {lang} for the presenter",
-      "photo_query": "Short English real photo query (for full_bleed_hero)",
-      "cards": [
-        {{"title": "2-4 words", "body": "7-11 concrete words explaining this point clearly"}},
-        {{"title": "2-4 words", "body": "7-11 concrete words explaining this point clearly"}},
-        {{"title": "2-4 words", "body": "7-11 concrete words explaining this point clearly"}}
-      ],
-      "bullets": ["6-11 concrete words", "6-11 concrete words", "6-11 concrete words"],
-      "kpis": [{{"value": "74%", "label": "short label"}}, {{"value": "3.2x", "label": "short label"}}, {{"value": "2026", "label": "short label"}}],
-      "chart": {{"type": "bar | donut | line", "title": "Short chart title", "labels": ["A", "B", "C", "D"], "values": [22, 48, 67, 89]}},
-      "quote": {{"text": "Powerful 1-sentence key insight (max 15 words)", "author": "Short source or role"}},
-      "table": {{"headers": ["Criteria", "Option A", "Option B"], "rows": [["Speed", "High", "Low"], ["Cost", "Optimal", "High"], ["Impact", "92%", "48%"]]}}
-    }}
-  ]
-}}"""
-        ch_data = ask_llm_json(prompt)
-        ch_slides = ch_data.get("slides") or []
-
-        for s in ch_slides[:ch_count]:
-            s["chapter_num"] = idx + 1
-            s["chapter_title"] = ch_title
-            all_slides.append(s)
-
-    return all_slides, all_refs[:6]
-
-
-def add_slide_transition(slide, transition_name: str, use_morph: bool = False):
-    if use_morph:
-        p14_ns = "http://schemas.microsoft.com/office/powerpoint/2010/main"
-        xml = f'<p:transition {nsdecls("p")} xmlns:p14="{p14_ns}" spd="med"><p14:morph option="byObject"/></p:transition>'
-        slide._element.append(parse_xml(xml))
-        return
-    xml = f'<p:transition {nsdecls("p")} spd="med"><p:{transition_name}/></p:transition>'
-    slide._element.append(parse_xml(xml))
-
-
-def add_entrance_animations(slide, shape_ids: list[int], preset_idx: int = 0):
-    valid_ids = [int(sid) for sid in (shape_ids or []) if isinstance(sid, int) and sid > 0]
-    if not valid_ids:
-        return
-    preset = ANIM_PRESETS[preset_idx % len(ANIM_PRESETS)]
-    par_blocks = []
-    cid = 3
-    for i, spid in enumerate(valid_ids[:10]):
-        delay = i * 110
-        anim_tag = (
-            f'<p:animEffect transition="in" filter="{preset["filter"]}"><p:cBhvr><p:cTn id="{cid+4}" dur="{preset["dur"]}" decel="80000"/>'
-            f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl></p:cBhvr></p:animEffect>'
-        )
-        par_blocks.append(
-            f'<p:par><p:cTn id="{cid}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst>'
-            f'<p:childTnLst><p:par><p:cTn id="{cid+1}" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst>'
-            f'<p:childTnLst><p:par><p:cTn id="{cid+2}" presetID="{preset["preset_id"]}" presetClass="entr" presetSubtype="{preset["subtype"]}" fill="hold" nodeType="withEffect" decel="80000">'
-            f'<p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>'
-            f'<p:set><p:cBhvr><p:cTn id="{cid+3}" dur="1" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>'
-            f'<p:tgtEl><p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr>'
-            f'<p:to><p:strVal val="visible"/></p:to></p:set>'
-            f'{anim_tag}'
-            f'</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>'
-        )
-        cid += 5
-
-    timing_xml = (
-        f'<p:timing {nsdecls("p")}><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot">'
-        f'<p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq">'
-        f'<p:childTnLst>{"".join(par_blocks)}</p:childTnLst></p:cTn>'
-        f'<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>'
-        f'<p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>'
-        f'</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>'
-    )
-    slide._element.append(parse_xml(timing_xml))
-
-
-def set_speaker_notes(slide, notes_text: str):
-    if notes_text and str(notes_text).strip():
-        slide.notes_slide.notes_text_frame.text = str(notes_text).strip()
-
-
-def set_rtl(paragraph, is_rtl: bool, center: bool = False):
-    if is_rtl:
-        pPr = paragraph._p.get_or_add_pPr()
-        pPr.set("rtl", "1")
-    paragraph.alignment = PP_ALIGN.CENTER if center else (PP_ALIGN.RIGHT if is_rtl else PP_ALIGN.LEFT)
-
-
-def fit_pt(text: str, base: int, max_c: int) -> int:
-    if len(text) > max_c * 1.4:
-        return max(14, base - 7)
-    if len(text) > max_c:
-        return max(15, base - 4)
-    return base
-
-
-def add_thin_line(slide, x, y, w, h, rgb):
-    ln = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x, y, w, h)
-    ln.fill.solid()
-    ln.fill.fore_color.rgb = rgb
-    ln.line.fill.background()
-    return ln
-
-
-def add_chapter_footer(slide, slide_num: int, total_slides: int, chapter_title: str, theme: dict, font_name: str, is_rtl: bool):
-    line_rgb = RGBColor(*theme["line"])
-    mut_rgb = RGBColor(*theme["muted"])
-    acc_rgb = RGBColor(*theme["accent"])
-    add_thin_line(slide, Inches(0.85), Inches(6.95), Inches(11.63), Inches(0.02), line_rgb)
-    prog_w = 11.63 * (slide_num / max(1, total_slides))
-    prog_x = (0.85 + 11.63 - prog_w) if is_rtl else 0.85
-    add_thin_line(slide, Inches(prog_x), Inches(6.95), Inches(prog_w), Inches(0.03), acc_rgb)
-
-    ftb = slide.shapes.add_textbox(Inches(0.85), Inches(7.02), Inches(11.63), Inches(0.38))
-    fp = ftb.text_frame.paragraphs[0]
-    fp.text = f"{smart_truncate(chapter_title, 42)}   •   {slide_num:02d} / {total_slides:02d}"
-    fp.font.name = font_name
-    fp.font.size = Pt(11)
-    fp.font.color.rgb = mut_rgb
-    set_rtl(fp, is_rtl)
-
-
-def add_hero_picture(slide, img_path: Path, x, y, max_w, max_h):
-    im = Image.open(img_path)
-    ratio = im.width / max(1, im.height)
-    w, h = max_w, max_w / ratio
-    if h > max_h:
-        h = max_h
-        w = max_h * ratio
-    pic = slide.shapes.add_picture(str(img_path), x + (max_w - w) / 2, y + (max_h - h) / 2, width=w, height=h)
-    pic.name = "!!hero"
-    return pic
-
-
-def normalize_cards(sl: dict) -> list[dict]:
-    bullets = [str(b).strip() for b in (sl.get("bullets") or []) if str(b).strip()]
-    raw_cards = sl.get("cards") or []
-    clean = []
-    for i in range(3):
-        c = raw_cards[i] if i < len(raw_cards) and isinstance(raw_cards[i], dict) else {}
-        title = str(c.get("title", "")).strip()
-        body = str(c.get("body", "")).strip()
-        if not body and i < len(bullets):
-            body = bullets[i]
-        if not title and body:
-            title = " ".join(body.split()[:3])
-        if title or body:
-            clean.append({"title": smart_truncate(title, 42), "body": smart_truncate(body, 110)})
-    while len(clean) < 3 and bullets:
-        b = bullets[len(clean) % len(bullets)]
-        clean.append({"title": smart_truncate(" ".join(b.split()[:3]), 36), "body": smart_truncate(b, 100)})
-    return clean[:3]
-
-
-def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset: Path | None, out_pptx: Path) -> Path:
-    prs = Presentation(str(tpl_path))
-    slides = list(prs.slides)
-    is_rtl = plan.get("language", "").lower().startswith("ar")
-    content_slides = plan.get("slides") or []
-    target_pages = max(4, min(len(slides), int(plan.get("target_pages", len(content_slides) + 2))))
-
-    # 1) الغلاف (Slide 1)
-    if len(slides) >= 1:
-        s0 = slides[0]
-        set_speaker_notes(s0, plan.get("cover_speaker_notes") or f"{plan.get('title', '')}. {plan.get('subtitle', '')}")
-        t_shp = _find_shape_ci(s0, "TITLE")
-        sub_shp = _find_shape_ci(s0, "SUBTITLE")
-        if t_shp:
-            _set_text_keep_style(t_shp, smart_truncate(plan.get("title", ""), 78), is_rtl=is_rtl)
-        if sub_shp:
-            _set_text_keep_style(sub_shp, smart_truncate(plan.get("subtitle", ""), 105), is_rtl=is_rtl)
-        if hero_asset and hero_asset.exists():
-            _replace_pic_keep_order(s0, "HERO_IMG", hero_asset, fallback_idx=0)
-
-    # 2) بطاقات النظرة العامة (Slide 2)
-    if len(slides) >= 2 and content_slides:
-        s1 = slides[1]
-        c_slide = content_slides[0]
-        cards = normalize_cards(c_slide)
-        set_speaker_notes(s1, c_slide.get("speaker_notes") or c_slide.get("heading", ""))
-        mapping = [
-            ("TITLE", smart_truncate(c_slide.get("heading") or "Three Key Points", 58)),
-            ("CARD_1_TITLE", cards[0]["title"] if len(cards) > 0 else ""),
-            ("CARD_1_BODY", cards[0]["body"] if len(cards) > 0 else ""),
-            ("CARD_2_TITLE", cards[1]["title"] if len(cards) > 1 else ""),
-            ("CARD_2_BODY", cards[1]["body"] if len(cards) > 1 else ""),
-            ("CARD_3_TITLE", cards[2]["title"] if len(cards) > 2 else ""),
-            ("CARD_3_BODY", cards[2]["body"] if len(cards) > 2 else ""),
-            ("FOOTER", smart_truncate(c_slide.get("chapter_title") or plan.get("title", ""), 42)),
-        ]
-        for k, v in mapping:
-            shp = _find_shape_ci(s1, k)
-            if shp and v:
-                _set_text_keep_style(shp, v, is_rtl=is_rtl)
-
-    # 3) الرسم البياني (Slide 3)
-    if len(slides) >= 3:
-        s2 = slides[2]
-        ch_slide = next((s for s in content_slides if s.get("layout") == "chart" and s.get("chart")), None)
-        if ch_slide:
-            set_speaker_notes(s2, ch_slide.get("speaker_notes") or ch_slide.get("heading", ""))
-            chart_img = generate_chart_image(ch_slide["chart"], plan["theme"], work_dir / "tpl_chart_2.png")
-            if chart_img:
-                _replace_pic_keep_order(s2, "CHART_IMG", chart_img, fallback_idx=0)
-            t_shp = _find_shape_ci(s2, "TITLE")
-            if t_shp:
-                _set_text_keep_style(t_shp, smart_truncate(ch_slide.get("heading", "Insights"), 58), is_rtl=is_rtl)
-            b_shp = _find_shape_ci(s2, "BULLETS")
-            bullets = [smart_truncate(b, 92) for b in (ch_slide.get("bullets") or []) if str(b).strip()][:3]
-            if b_shp and bullets:
-                _set_text_keep_style(b_shp, "\n".join(f"▸ {b}" for b in bullets), is_rtl=is_rtl)
-
-    # 4) المراجع (Slide 4)
-    if len(slides) >= 4:
-        s3 = slides[3]
-        refs = plan.get("references") or ["Verified 2026 academic and market research reports."]
-        set_speaker_notes(s3, "References and next steps.")
-        t_shp = _find_shape_ci(s3, "TITLE")
-        if t_shp:
-            _set_text_keep_style(t_shp, "المصادر والمراجع" if is_rtl else "References & Sources", is_rtl=is_rtl)
-        b_shp = _find_shape_ci(s3, "BULLETS")
-        if b_shp:
-            _set_text_keep_style(b_shp, "\n".join(f"{i+1}. {smart_truncate(r.split(' | ')[0], 68)}" for i, r in enumerate(refs[:5])), is_rtl=is_rtl)
-
-    # 5) الشرائح الوسطى (5 إلى target_pages - 1) في قوالب الـ 30 شريحة
-    has_closing = len(slides) >= 30
-    middle_limit = (target_pages - 1) if (has_closing and target_pages >= 5) else target_pages
-    for s_idx in range(4, min(middle_limit, len(slides) - (1 if has_closing else 0))):
-        sl_obj = slides[s_idx]
-        src = content_slides[(s_idx - 2) % len(content_slides)] if content_slides else {}
-        set_speaker_notes(sl_obj, src.get("speaker_notes") or src.get("heading", ""))
-
-        t_shp = _find_shape_ci(sl_obj, "TITLE")
-        if t_shp:
-            _set_text_keep_style(t_shp, smart_truncate(src.get("heading") or plan.get("title", ""), 58), is_rtl=is_rtl)
-
-        sub_shp = _find_shape_ci(sl_obj, "SUBTITLE")
-        if sub_shp:
-            _set_text_keep_style(sub_shp, smart_truncate(src.get("chapter_title") or plan.get("subtitle", ""), 95), is_rtl=is_rtl)
-
-        f_shp = _find_shape_ci(sl_obj, "FOOTER")
-        if f_shp:
-            _set_text_keep_style(f_shp, smart_truncate(src.get("chapter_title") or plan.get("title", ""), 42), is_rtl=is_rtl)
-
-        if _find_shape_ci(sl_obj, "BG_IMG") is not None:
-            raw_bg = work_dir / f"tpl_bg_{s_idx+1}.jpg"
-            if not raw_bg.exists():
-                fetch_or_generate_photo(src.get("photo_query") or src.get("heading") or plan.get("title", ""), plan["theme"], raw_bg, prefer_real=True)
-            if raw_bg.exists():
-                _replace_pic_keep_order(sl_obj, "BG_IMG", raw_bg, fallback_idx=0)
-
-        cards = normalize_cards(src)
-        for ci in range(3):
-            ct = _find_shape_ci(sl_obj, f"CARD_{ci+1}_TITLE")
-            cb = _find_shape_ci(sl_obj, f"CARD_{ci+1}_BODY")
-            if ct and ci < len(cards):
-                _set_text_keep_style(ct, cards[ci]["title"], is_rtl=is_rtl)
-            if cb and ci < len(cards):
-                _set_text_keep_style(cb, cards[ci]["body"], is_rtl=is_rtl)
-
-        b_shp = _find_shape_ci(sl_obj, "BULLETS")
-        bullets = [smart_truncate(b, 92) for b in (src.get("bullets") or []) if str(b).strip()][:3]
-        if not bullets and cards:
-            bullets = [c["body"] or c["title"] for c in cards[:3]]
-        if b_shp and bullets:
-            _set_text_keep_style(b_shp, "\n".join(f"▸ {b}" for b in bullets), is_rtl=is_rtl)
-
-        kpis = src.get("kpis") or []
-        for ki in range(3):
-            kv = _find_shape_ci(sl_obj, f"KPI_{ki+1}_VAL")
-            kl = _find_shape_ci(sl_obj, f"KPI_{ki+1}_LBL")
-            if kv and ki < len(kpis):
-                _set_text_keep_style(kv, smart_truncate(kpis[ki].get("value", ""), 12), is_rtl=False)
-            if kl and ki < len(kpis):
-                _set_text_keep_style(kl, smart_truncate(kpis[ki].get("label", ""), 42), is_rtl=is_rtl)
-
-        qt = _find_shape_ci(sl_obj, "QUOTE_TEXT")
-        qa = _find_shape_ci(sl_obj, "QUOTE_AUTHOR")
-        qdata = src.get("quote") or {}
-        if qt and qdata.get("text"):
-            _set_text_keep_style(qt, f"“{smart_truncate(qdata['text'], 125)}”", is_rtl=is_rtl)
-        if qa and qdata.get("author"):
-            _set_text_keep_style(qa, f"— {smart_truncate(qdata['author'], 48)}", is_rtl=is_rtl)
-
-        if src.get("table"):
-            _fill_table_placeholder(sl_obj, src["table"], is_rtl=is_rtl)
-
-    # 6) شريحة الختام (Slide 30)
-    if has_closing:
-        s_end = slides[-1]
-        set_speaker_notes(s_end, "Thank you for watching. Order your custom presentation via the link in bio.")
-        t_end = _find_shape_ci(s_end, "TITLE")
-        sub_end = _find_shape_ci(s_end, "SUBTITLE")
-        f_end = _find_shape_ci(s_end, "FOOTER")
-        if t_end:
-            _set_text_keep_style(t_end, "شكراً لحسن المتابعة" if is_rtl else "Thank You", is_rtl=is_rtl)
-        if sub_end:
-            _set_text_keep_style(sub_end, "للطلب انقر على الرابط في البايو" if is_rtl else "Order via the link in bio", is_rtl=is_rtl)
-        if f_end:
-            _set_text_keep_style(f_end, smart_truncate(WHATSAPP_LINK, 55), is_rtl=is_rtl)
-
-    trim_slides_to(prs, target_pages, keep_last=(has_closing and target_pages >= 5))
-
-    prs.save(str(out_pptx))
-    return out_pptx
-
-
-def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path, preferred_template: str = "") -> Path:
-    prefetch_all_media_parallel(plan, work_dir)
-
-    hero_raw = work_dir / "hero_raw.png"
-    hero_cutout = work_dir / "hero_cutout.png"
-    if not hero_cutout.exists() and hero_raw.exists():
-        log_step("[DESIGN] Running cutout quality check on 3D hero...")
-        make_cutout_png(hero_raw, hero_cutout, timeout_sec=45)
-    hero_asset = hero_cutout if hero_cutout.exists() else None
-
-    pref_l = (preferred_template or "").strip().lower()
-    force_creative = pref_l in ("creative", "none", "auto_creative", "no_template")
-
-    tpl_path = None
-    if not force_creative:
-        tpl_candidates = list_template_files(TEMPLATES_DIR)
-        if preferred_template:
-            cand = TEMPLATES_DIR / preferred_template
-            if cand.exists():
-                tpl_path = cand
-        if tpl_path is None and tpl_candidates:
-            tpl_path = pick_template_file(last_template=plan.get("last_template", ""), templates_dir=TEMPLATES_DIR)
-
-    if tpl_path is not None:
-        try:
-            plan["used_template"] = tpl_path.name
-            log_step(f"[DESIGN] Using template library file: {tpl_path.name}")
-            return _inject_into_template(tpl_path, plan, work_dir, hero_asset, out_pptx)
-        except Exception as e:
-            log_step(f"[TEMPLATE_FALLBACK] {tpl_path.name} failed ({e}); building programmatically.")
-
-    plan["used_template"] = "creative_v6_5"
-    prs = Presentation()
-    prs.slide_width = Inches(13.333)
-    prs.slide_height = Inches(7.5)
-    blank = prs.slide_layouts[6]
-
-    theme = plan["theme"]
-    archetype = theme["archetype"]
-    is_light = theme["is_light"]
-    bg_rgb = RGBColor(*theme["bg"])
-    card_rgb = RGBColor(*theme["card"])
-    acc_rgb = RGBColor(*theme["accent"])
-    txt_rgb = RGBColor(*theme["text"])
-    mut_rgb = RGBColor(*theme["muted"])
-    line_rgb = RGBColor(*theme["line"])
-    white_rgb = RGBColor(248, 250, 252)
-    is_rtl = plan.get("language", "").lower().startswith("ar")
-    font_name = "Tajawal" if is_rtl else "DejaVu Sans"
-    trans = random.choice(TRANSITIONS)
-    total_slides = len(plan.get("slides", [])) + 2
-
-    # 1) الغلاف
-    s0 = prs.slides.add_slide(blank)
-    s0.background.fill.solid()
-    s0.background.fill.fore_color.rgb = bg_rgb
-    add_slide_transition(s0, trans, use_morph=False)
-    set_speaker_notes(s0, plan.get("cover_speaker_notes") or f"{plan.get('title', '')}. {plan.get('subtitle', '')}")
-    anim_ids = []
-    cover_raw = work_dir / "cover_raw.jpg"
-
-    if is_light:
-        if cover_raw.exists():
-            im = ImageOps.fit(Image.open(cover_raw).convert("RGB"), (960, 1080), method=Image.Resampling.LANCZOS)
-            half_path = work_dir / "cover_half.jpg"
-            im.save(half_path, quality=92)
-            px = Inches(0) if is_rtl else Inches(7.1)
-            s0.shapes.add_picture(str(half_path), px, Inches(0), width=Inches(6.233), height=Inches(7.5))
-        tx = Inches(6.7) if is_rtl else Inches(0.85)
-        add_thin_line(s0, tx if not is_rtl else Inches(10.8), Inches(1.3), Inches(1.6), Inches(0.09), acc_rgb)
-        tb = s0.shapes.add_textbox(tx, Inches(1.65), Inches(5.8), Inches(4.4))
-        tf = tb.text_frame
-        tf.word_wrap = True
-        t_txt = smart_truncate(plan.get("title", "Presentation"), 78)
-        p = tf.paragraphs[0]
-        p.text = t_txt
-        p.font.name = font_name
-        p.font.size = Pt(fit_pt(t_txt, 42, 26))
-        p.font.bold = True
-        p.font.color.rgb = txt_rgb
-        set_rtl(p, is_rtl)
-        p2 = tf.add_paragraph()
-        p2.text = smart_truncate(plan.get("subtitle", ""), 105)
-        p2.font.name = font_name
-        p2.font.size = Pt(19)
-        p2.font.color.rgb = mut_rgb
-        p2.space_before = Pt(20)
-        set_rtl(p2, is_rtl)
-        anim_ids.append(tb.shape_id)
-    else:
-        if cover_raw.exists():
-            fb_cover = make_fullbleed_bg(cover_raw, work_dir / "cover_fb.jpg", theme["bg"], direction="bottom")
-            s0.shapes.add_picture(str(fb_cover), Inches(0), Inches(0), width=Inches(13.333), height=Inches(7.5))
-        hero_word = smart_truncate(plan.get("hero_word") or str(plan.get("title", "")).split()[0], 18).upper()
-        gtb = s0.shapes.add_textbox(Inches(0.4), Inches(1.15 if hero_asset else 1.9), Inches(12.53), Inches(2.5))
-        gp = gtb.text_frame.paragraphs[0]
-        gp.text = hero_word
-        gp.font.name = font_name
-        gp.font.size = Pt(104 if len(hero_word) <= 8 else 76)
-        gp.font.bold = True
-        gp.font.color.rgb = RGBColor(235, 240, 250)
-        set_rtl(gp, is_rtl, center=True)
-        if hero_asset and hero_asset.exists():
-            hpic = add_hero_picture(s0, hero_asset, Inches(4.45), Inches(1.05), Inches(4.4), Inches(4.4))
-            anim_ids.append(hpic.shape_id)
-        add_thin_line(s0, Inches(5.65), Inches(5.45), Inches(2.0), Inches(0.06), acc_rgb)
-        tb = s0.shapes.add_textbox(Inches(0.9), Inches(5.65), Inches(11.53), Inches(1.55))
-        tf = tb.text_frame
-        tf.word_wrap = True
-        t_txt = smart_truncate(plan.get("title", "Presentation"), 78)
-        p = tf.paragraphs[0]
-        p.text = t_txt
-        p.font.name = font_name
-        p.font.size = Pt(fit_pt(t_txt, 32, 42))
-        p.font.bold = True
-        p.font.color.rgb = white_rgb
-        set_rtl(p, is_rtl, center=True)
-        p2 = tf.add_paragraph()
-        p2.text = smart_truncate(plan.get("subtitle", ""), 105)
-        p2.font.name = font_name
-        p2.font.size = Pt(17)
-        p2.font.color.rgb = mut_rgb
-        p2.space_before = Pt(6)
-        set_rtl(p2, is_rtl, center=True)
-        anim_ids.append(tb.shape_id)
-
-    add_entrance_animations(s0, anim_ids, preset_idx=0)
-
-    # 2) شرائح المحتوى
-    prev_layout = ""
-    for idx, sl in enumerate(plan.get("slides", []), start=2):
-        slide = prs.slides.add_slide(blank)
-        slide.background.fill.solid()
-        slide.background.fill.fore_color.rgb = bg_rgb
-        set_speaker_notes(slide, sl.get("speaker_notes") or sl.get("heading", ""))
-
-        layout = sl.get("layout", "full_bleed_hero")
-        if layout != "section_divider" and layout == prev_layout:
-            layout = "full_bleed_hero" if layout != "full_bleed_hero" else "kpi_floating"
-        prev_layout = layout
-
-        use_morph = layout.startswith("morph_") and bool(hero_asset) and idx == 2
-        add_slide_transition(slide, trans, use_morph=use_morph)
-        s_anim = []
-
-        cards = normalize_cards(sl)
-        bullets = [smart_truncate(b, 92) for b in (sl.get("bullets") or []) if str(b).strip()][:3]
-        h_txt = smart_truncate(sl.get("heading", ""), 58)
-        ch_title = str(sl.get("chapter_title") or plan.get("title", ""))
-
-        if archetype == "consulting_pro" and layout not in ("section_divider", "full_bleed_hero"):
-            add_thin_line(slide, Inches(0), Inches(0), Inches(13.333), Inches(0.14), acc_rgb)
-
-        if layout == "section_divider":
-            raw_d = work_dir / f"div_raw_{idx}.jpg"
-            if not raw_d.exists():
-                fetch_or_generate_photo(sl.get("photo_query", h_txt), theme, raw_d, prefer_real=True)
-            if raw_d.exists():
-                fb_d = make_fullbleed_bg(raw_d, work_dir / f"div_{idx}.jpg", (12, 16, 28), direction="center")
-                slide.shapes.add_picture(str(fb_d), Inches(0), Inches(0), width=Inches(13.333), height=Inches(7.5))
-            ch_num = int(sl.get("chapter_num", 1))
-            ntb = slide.shapes.add_textbox(Inches(0.9), Inches(2.0), Inches(11.53), Inches(1.4))
-            np = ntb.text_frame.paragraphs[0]
-            np.text = f"0{ch_num}" if ch_num < 10 else str(ch_num)
-            np.font.name = "DejaVu Sans"
-            np.font.size = Pt(72)
-            np.font.bold = True
-            np.font.color.rgb = acc_rgb
-            np.alignment = PP_ALIGN.CENTER
-            add_thin_line(slide, Inches(5.65), Inches(3.5), Inches(2.0), Inches(0.06), acc_rgb)
-            htb = slide.shapes.add_textbox(Inches(0.9), Inches(3.8), Inches(11.53), Inches(1.8))
-            htb.text_frame.word_wrap = True
-            hp = htb.text_frame.paragraphs[0]
-            hp.text = h_txt
-            hp.font.name = font_name
-            hp.font.size = Pt(fit_pt(h_txt, 42, 28))
-            hp.font.bold = True
-            hp.font.color.rgb = white_rgb
-            set_rtl(hp, is_rtl, center=True)
-            add_entrance_animations(slide, [ntb.shape_id, htb.shape_id], preset_idx=0)
-            continue
-
-        if layout in ("morph_right", "morph_left") and hero_asset and hero_asset.exists() and idx == 2:
-            hero_on_right = (layout == "morph_right")
-            hero_x = Inches(7.85) if hero_on_right else Inches(0.65)
-            txt_x = Inches(0.85) if hero_on_right else Inches(5.85)
-            add_hero_picture(slide, hero_asset, hero_x, Inches(1.15), Inches(4.75), Inches(4.75))
-            add_thin_line(slide, txt_x if not is_rtl else txt_x + Inches(5.1), Inches(0.85), Inches(1.5), Inches(0.07), acc_rgb)
-            htb = slide.shapes.add_textbox(txt_x, Inches(1.05), Inches(6.6), Inches(1.05))
-            htb.text_frame.word_wrap = True
-            hp = htb.text_frame.paragraphs[0]
-            hp.text = h_txt
-            hp.font.name = font_name
-            hp.font.size = Pt(fit_pt(h_txt, 34, 28))
-            hp.font.bold = True
-            hp.font.color.rgb = txt_rgb
-            set_rtl(hp, is_rtl)
-            s_anim.append(htb.shape_id)
-            for c_i, item in enumerate(cards[:3]):
-                cy = Inches(2.35 + c_i * 1.45)
-                add_thin_line(slide, txt_x if not is_rtl else txt_x + Inches(6.5), cy + Inches(0.08), Inches(0.07), Inches(0.95), acc_rgb)
-                ix = txt_x + Inches(0.25) if not is_rtl else txt_x
-                ctb = slide.shapes.add_textbox(ix, cy, Inches(6.3), Inches(1.2))
-                ctf = ctb.text_frame
-                ctf.word_wrap = True
-                p1 = ctf.paragraphs[0]
-                p1.text = item["title"]
-                p1.font.name = font_name
-                p1.font.size = Pt(20)
-                p1.font.bold = True
-                p1.font.color.rgb = acc_rgb
-                set_rtl(p1, is_rtl)
-                if item["body"]:
-                    p2 = ctf.add_paragraph()
-                    p2.text = item["body"]
-                    p2.font.name = font_name
-                    p2.font.size = Pt(16)
-                    p2.font.color.rgb = mut_rgb
-                    p2.space_before = Pt(4)
-                    set_rtl(p2, is_rtl)
-                s_anim.append(ctb.shape_id)
-            add_chapter_footer(slide, idx, total_slides, ch_title, theme, font_name, is_rtl)
-            add_entrance_animations(slide, s_anim, preset_idx=idx)
-            continue
-
-        if layout == "full_bleed_hero":
-            raw_p = work_dir / f"fb_raw_{idx}.jpg"
-            if not raw_p.exists():
-                fetch_or_generate_photo(sl.get("photo_query", h_txt), theme, raw_p, prefer_real=True)
-            if raw_p.exists():
-                fb_p = make_fullbleed_bg(raw_p, work_dir / f"fb_{idx}.jpg", (10, 14, 24), direction=("right" if is_rtl else "left"))
-                slide.shapes.add_picture(str(fb_p), Inches(0), Inches(0), width=Inches(13.333), height=Inches(7.5))
-                tx = Inches(5.2) if is_rtl else Inches(0.85)
-                add_thin_line(slide, tx if not is_rtl else Inches(11.0), Inches(1.05), Inches(1.4), Inches(0.08), acc_rgb)
-                htb = slide.shapes.add_textbox(tx, Inches(1.3), Inches(7.2), Inches(1.5))
-                htb.text_frame.word_wrap = True
-                hp = htb.text_frame.paragraphs[0]
-                hp.text = h_txt
-                hp.font.name = font_name
-                hp.font.size = Pt(fit_pt(h_txt, 40, 26))
-                hp.font.bold = True
-                hp.font.color.rgb = white_rgb
-                set_rtl(hp, is_rtl)
-                s_anim.append(htb.shape_id)
-                btb = slide.shapes.add_textbox(tx, Inches(3.15), Inches(7.0), Inches(3.5))
-                btf = btb.text_frame
-                btf.word_wrap = True
-                items = bullets or [smart_truncate(f"{c['title']}: {c['body']}" if c["body"] else c["title"], 92) for c in cards[:3]]
-                for b_i, b in enumerate(items[:3]):
-                    bp = btf.paragraphs[0] if b_i == 0 else btf.add_paragraph()
-                    bp.text = f"▸  {smart_truncate(b, 92)}"
-                    bp.font.name = font_name
-                    bp.font.size = Pt(20)
-                    bp.font.color.rgb = RGBColor(232, 238, 248)
-                    bp.space_after = Pt(22)
-                    set_rtl(bp, is_rtl)
-                s_anim.append(btb.shape_id)
-                add_entrance_animations(slide, s_anim, preset_idx=idx)
-                continue
-
-        htb = slide.shapes.add_textbox(Inches(0.85), Inches(0.5), Inches(11.63), Inches(0.85))
-        hp = htb.text_frame.paragraphs[0]
-        hp.text = f"{idx:02d}  /  {h_txt}" if not is_rtl else f"{h_txt}  /  {idx:02d}"
-        hp.font.name = font_name
-        hp.font.size = Pt(fit_pt(h_txt, 28, 36))
-        hp.font.bold = True
-        hp.font.color.rgb = txt_rgb
-        set_rtl(hp, is_rtl)
-        add_thin_line(slide, Inches(0.85), Inches(1.38), Inches(11.63), Inches(0.03), line_rgb)
-        s_anim.append(htb.shape_id)
-
-        rendered = False
-
-        if layout == "kpi_floating" and sl.get("kpis"):
-            for k_i, kpi in enumerate(sl["kpis"][:3]):
-                cx = Inches(0.85 + k_i * 4.0)
-                box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, cx, Inches(2.05), Inches(3.6), Inches(3.95))
-                box.fill.solid()
-                box.fill.fore_color.rgb = card_rgb
-                box.line.color.rgb = line_rgb
-                box.line.width = Pt(1)
-                add_thin_line(slide, cx + Inches(0.6), Inches(2.05), Inches(2.4), Inches(0.08), acc_rgb)
-                ktb = slide.shapes.add_textbox(cx + Inches(0.2), Inches(2.35), Inches(3.2), Inches(3.4))
-                ktf = ktb.text_frame
-                ktf.word_wrap = True
-                ktf.vertical_anchor = MSO_ANCHOR.MIDDLE
-                val_str = smart_truncate(kpi.get("value", ""), 12)
-                val_pt = 56 if len(val_str) <= 5 else (44 if len(val_str) <= 8 else 34)
-                vp = ktf.paragraphs[0]
-                vp.text = val_str
-                vp.font.name = "DejaVu Sans"
-                vp.font.size = Pt(val_pt)
-                vp.font.bold = True
-                vp.font.color.rgb = acc_rgb
-                vp.alignment = PP_ALIGN.CENTER
-                lp = ktf.add_paragraph()
-                lp.text = smart_truncate(kpi.get("label", ""), 48)
-                lp.font.name = font_name
-                lp.font.size = Pt(19)
-                lp.font.color.rgb = txt_rgb
-                lp.space_before = Pt(18)
-                set_rtl(lp, is_rtl, center=True)
-                s_anim.extend([box.shape_id, ktb.shape_id])
-            rendered = True
-
-        elif layout == "big_quote" and sl.get("quote") and sl["quote"].get("text"):
-            qtb = slide.shapes.add_textbox(Inches(1.2), Inches(1.85), Inches(10.93), Inches(4.4))
-            qtf = qtb.text_frame
-            qtf.word_wrap = True
-            qtf.vertical_anchor = MSO_ANCHOR.MIDDLE
-            qm = qtf.paragraphs[0]
-            qm.text = "“"
-            qm.font.name = "DejaVu Sans"
-            qm.font.size = Pt(64)
-            qm.font.bold = True
-            qm.font.color.rgb = acc_rgb
-            qm.alignment = PP_ALIGN.CENTER
-            qt = qtf.add_paragraph()
-            q_str = smart_truncate(sl["quote"].get("text", ""), 125)
-            qt.text = q_str
-            qt.font.name = font_name
-            qt.font.size = Pt(fit_pt(q_str, 30, 68))
-            qt.font.bold = True
-            qt.font.color.rgb = txt_rgb
-            set_rtl(qt, is_rtl, center=True)
-            qa = qtf.add_paragraph()
-            qa.text = f"— {smart_truncate(sl['quote'].get('author', '2026 Insight'), 50)}"
-            qa.font.name = font_name
-            qa.font.size = Pt(17)
-            qa.font.color.rgb = acc_rgb
-            qa.space_before = Pt(20)
-            set_rtl(qa, is_rtl, center=True)
-            s_anim.append(qtb.shape_id)
-            rendered = True
-
-        elif layout == "comparison_table" and sl.get("table") and sl["table"].get("rows"):
-            tbl_data = sl["table"]
-            headers = (tbl_data.get("headers") or ["Criteria", "Option A", "Option B"])[:3]
-            rows = [r[:3] for r in (tbl_data.get("rows") or []) if isinstance(r, list) and r][:4]
-            if not rows:
-                rows = [["—"] * len(headers)]
-            if is_rtl:
-                headers = list(reversed(headers))
-                rows = [list(reversed(r)) for r in rows]
-            table_shape = slide.shapes.add_table(len(rows) + 1, len(headers), Inches(0.85), Inches(1.8), Inches(11.63), Inches(4.6))
-            table = table_shape.table
-            for c_i, h_val in enumerate(headers):
-                cell = table.cell(0, c_i)
-                cell.fill.solid()
-                cell.fill.fore_color.rgb = acc_rgb
-                cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-                cp = cell.text_frame.paragraphs[0]
-                cp.text = smart_truncate(h_val, 28)
-                cp.font.name = font_name
-                cp.font.size = Pt(18)
-                cp.font.bold = True
-                cp.font.color.rgb = white_rgb if is_light else bg_rgb
-                set_rtl(cp, is_rtl, center=True)
-            for r_i, r_vals in enumerate(rows, start=1):
-                for c_i in range(len(headers)):
-                    cell = table.cell(r_i, c_i)
-                    cell.fill.solid()
-                    cell.fill.fore_color.rgb = card_rgb if r_i % 2 == 1 else bg_rgb
-                    cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-                    cp = cell.text_frame.paragraphs[0]
-                    cp.text = smart_truncate(r_vals[c_i] if c_i < len(r_vals) else "", 34)
-                    cp.font.name = font_name
-                    cp.font.size = Pt(16)
-                    cp.font.color.rgb = txt_rgb
-                    set_rtl(cp, is_rtl, center=True)
-            s_anim.append(table_shape.shape_id)
-            rendered = True
-
-        elif layout == "chart" and sl.get("chart"):
-            chart_img = generate_chart_image(sl["chart"], theme, work_dir / f"chart_{idx}.png")
-            if chart_img and chart_img.exists():
-                chart_bullets = bullets or [smart_truncate(f"{c['title']}: {c['body']}" if c["body"] else c["title"], 82) for c in cards[:3]]
-                pic = slide.shapes.add_picture(str(chart_img), Inches(0.85), Inches(1.75), width=Inches(7.0), height=Inches(4.7))
-                s_anim.append(pic.shape_id)
-                add_thin_line(slide, Inches(8.15), Inches(1.95), Inches(0.05), Inches(4.2), acc_rgb)
-                btb = slide.shapes.add_textbox(Inches(8.4), Inches(1.95), Inches(4.1), Inches(4.2))
-                btf = btb.text_frame
-                btf.word_wrap = True
-                btf.vertical_anchor = MSO_ANCHOR.MIDDLE
-                for b_i, b in enumerate(chart_bullets[:3]):
-                    bp = btf.paragraphs[0] if b_i == 0 else btf.add_paragraph()
-                    bp.text = f"▸  {smart_truncate(b, 82)}"
-                    bp.font.name = font_name
-                    bp.font.size = Pt(fit_pt(b, 17, 55))
-                    bp.font.color.rgb = txt_rgb
-                    bp.space_after = Pt(20)
-                    set_rtl(bp, is_rtl)
-                s_anim.append(btb.shape_id)
-                rendered = True
-
-        if not rendered:
-            ordered = list(reversed(cards[:3])) if is_rtl else cards[:3]
-            for i, item in enumerate(ordered):
-                cx = Inches(0.85 + i * 4.0)
-                step_num = (len(ordered) - i) if is_rtl else (i + 1)
-                ntb = slide.shapes.add_textbox(cx, Inches(1.85), Inches(3.55), Inches(1.1))
-                np = ntb.text_frame.paragraphs[0]
-                np.text = f"0{step_num}"
-                np.font.name = "DejaVu Sans"
-                np.font.size = Pt(46)
-                np.font.bold = True
-                np.font.color.rgb = acc_rgb
-                set_rtl(np, is_rtl)
-                add_thin_line(slide, cx, Inches(3.05), Inches(3.45), Inches(0.05), line_rgb)
-                ctb = slide.shapes.add_textbox(cx, Inches(3.3), Inches(3.55), Inches(3.1))
-                ctf = ctb.text_frame
-                ctf.word_wrap = True
-                p1 = ctf.paragraphs[0]
-                p1.text = item["title"]
-                p1.font.name = font_name
-                p1.font.size = Pt(22)
-                p1.font.bold = True
-                p1.font.color.rgb = txt_rgb
-                set_rtl(p1, is_rtl)
-                if item["body"]:
-                    p2 = ctf.add_paragraph()
-                    p2.text = item["body"]
-                    p2.font.name = font_name
-                    p2.font.size = Pt(17)
-                    p2.font.color.rgb = mut_rgb
-                    p2.space_before = Pt(12)
-                    set_rtl(p2, is_rtl)
-                s_anim.extend([ntb.shape_id, ctb.shape_id])
-
-        add_chapter_footer(slide, idx, total_slides, ch_title, theme, font_name, is_rtl)
-        add_entrance_animations(slide, s_anim, preset_idx=idx)
-
-    # 3) شريحة المراجع
-    ref_slide = prs.slides.add_slide(blank)
-    ref_slide.background.fill.solid()
-    ref_slide.background.fill.fore_color.rgb = bg_rgb
-    add_slide_transition(ref_slide, trans, use_morph=False)
-    set_speaker_notes(ref_slide, "Thank you for your attention. Here are the verified sources and references used in this presentation.")
-
-    rtb = ref_slide.shapes.add_textbox(Inches(0.85), Inches(0.6), Inches(11.63), Inches(0.8))
-    rp = rtb.text_frame.paragraphs[0]
-    rp.text = "المصادر والمراجع" if is_rtl else "References & Sources"
-    rp.font.name = font_name
-    rp.font.size = Pt(28)
-    rp.font.bold = True
-    rp.font.color.rgb = acc_rgb
-    set_rtl(rp, is_rtl)
-    add_thin_line(ref_slide, Inches(0.85), Inches(1.45), Inches(11.63), Inches(0.03), line_rgb)
-
-    rlist = ref_slide.shapes.add_textbox(Inches(0.85), Inches(1.8), Inches(11.63), Inches(4.8))
-    rtf = rlist.text_frame
-    rtf.word_wrap = True
-    refs = plan.get("references") or ["Verified 2026 academic and market research reports."]
-    for i, rf in enumerate(refs[:6]):
-        parts = rf.split(" | ", 1)
-        p = rtf.paragraphs[0] if i == 0 else rtf.add_paragraph()
-        p.text = f"{i+1}. {smart_truncate(parts[0], 68)}"
-        p.font.name = font_name
-        p.font.size = Pt(15)
-        p.font.bold = True
-        p.font.color.rgb = txt_rgb
-        p.space_before = Pt(10 if i > 0 else 0)
-        if len(parts) > 1:
-            pu = rtf.add_paragraph()
-            pu.text = smart_truncate(parts[1], 88)
-            pu.font.name = "DejaVu Sans"
-            pu.font.size = Pt(11)
-            pu.font.color.rgb = acc_rgb
-            pu.space_after = Pt(4)
-
-    actual_total = len(prs.slides)
-    add_chapter_footer(ref_slide, actual_total, actual_total, rp.text, theme, font_name, is_rtl)
-    add_entrance_animations(ref_slide, [rlist.shape_id], preset_idx=0)
-    prs.save(str(out_pptx))
-    return out_pptx
-
-
-def inspect_pptx_programmatically(pptx_path: Path, plan: dict) -> list[str]:
-    issues = []
-    try:
-        prs = Presentation(str(pptx_path))
-        for i, slide in enumerate(prs.slides, start=1):
-            all_txt = " ".join(
-                shp.text_frame.text.strip()
-                for shp in slide.shapes
-                if shp.has_text_frame and shp.text_frame.text.strip()
-            )
-            if len(all_txt) < 18:
-                issues.append(f"Slide {i} has almost no visible text ({len(all_txt)} chars).")
-            notes_txt = slide.notes_slide.notes_text_frame.text.strip() if slide.has_notes_slide else ""
-            if len(notes_txt) < 10:
-                issues.append(f"Slide {i} is missing speaker notes.")
-            if re.search(r"\bisrael\b|إسرائيل", all_txt, re.I):
-                issues.append(f"Slide {i} contains politically sensitive reference for Algerian audience.")
-    except Exception as e:
-        issues.append(f"PPTX inspect error: {e}")
-    return issues
-
-
-def invalidate_slide_media(work_dir: Path, slide_zero_idx: int):
-    slide_num = slide_zero_idx + 2
-    for fname in (f"fb_raw_{slide_num}.jpg", f"fb_{slide_num}.jpg", f"div_raw_{slide_num}.jpg", f"div_{slide_num}.jpg", f"chart_{slide_num}.png"):
-        p = work_dir / fname
-        if p.exists():
-            try:
-                p.unlink()
-            except Exception:
-                pass
-
-
-def agent_final_qa_loop(plan: dict, work_dir: Path, out_pptx: Path, max_rounds: int = 2) -> tuple[Path, str]:
-    qa_summary = "Approved on build"
-    for r in range(1, max_rounds + 1):
-        auto_issues = inspect_pptx_programmatically(out_pptx, plan)
-        compact_slides = [
-            {
-                "index": i,
-                "layout": s.get("layout"),
-                "heading": s.get("heading"),
-                "cards_count": len([c for c in (s.get("cards") or []) if c.get("body")]),
-                "bullets_count": len([b for b in (s.get("bullets") or []) if str(b).strip()]),
-                "has_notes": bool(str(s.get("speaker_notes", "")).strip()),
-            }
-            for i, s in enumerate(plan.get("slides", []))
-        ]
-        critic_prompt = f"""You are the Chief Quality Gatekeeper reviewing a finished PowerPoint presentation for an Algerian design agency.
-Title: {plan.get('title')} | Language: {plan.get('language')} | Style: {plan['theme']['name']}
-TikTok Caption: {plan.get('tiktok_caption')}
-Programmatic Inspection Warnings: {auto_issues or 'None'}
-Slides Overview:
-{json.dumps(compact_slides, ensure_ascii=False)}
-
-Return ONLY valid JSON:
-{{
-  "approved": true or false,
-  "score": 1 to 10,
-  "feedback": "Short summary of what needs fixing (if not approved)",
-  "fix_slide_indices": [list of 0-based indices in slides that must be improved],
-  "fixed_tiktok_caption": "Improved caption if needed, else empty string"
-}}"""
-        try:
-            verdict = ask_llm_json(critic_prompt, order=("groq", "cloudflare", "nvidia", "gemini"))
-        except Exception as e:
-            log_step(f"[QA_CRITIC_SKIP] {e}")
-            break
-
-        score = int(verdict.get("score", 8))
-        approved = (bool(verdict.get("approved", False)) or score >= 8) and not auto_issues
-        qa_summary = f"جولة {r} — التقييم: {score}/10 ({'مقبول ✅' if approved else 'تعديل 🔄'})"
-        log_step(f"[QA_LOOP] Round {r}: approved={approved}, score={score}, auto_issues={auto_issues}")
-
-        if verdict.get("fixed_tiktok_caption"):
-            plan["tiktok_caption"] = str(verdict["fixed_tiktok_caption"]).strip()
-
-        if approved:
-            break
-
-        fix_indices = [i for i in (verdict.get("fix_slide_indices") or []) if isinstance(i, int) and 0 <= i < len(plan["slides"])][:4]
-        if not fix_indices:
-            break
-
-        to_fix = [{"index": i, "slide": plan["slides"][i]} for i in fix_indices]
-        fixer_prompt = f"""You are the Senior Presentation Fixer. Fix ONLY these flagged slides:
-Critic Feedback: {verdict.get('feedback')} | Warnings: {auto_issues}
-Language: {plan.get('language')}
-Slides to fix:
-{json.dumps(to_fix, ensure_ascii=False)}
-
-Return ONLY valid JSON:
-{{"fixed": [{{"index": 0, "slide": {{...}}}}]}}"""
-        try:
-            fixed_res = ask_llm_json(fixer_prompt)
-            changed = False
-            for item in fixed_res.get("fixed") or []:
-                idx = item.get("index")
-                new_sl = item.get("slide")
-                if isinstance(idx, int) and 0 <= idx < len(plan["slides"]) and isinstance(new_sl, dict):
-                    new_sl["chapter_num"] = plan["slides"][idx].get("chapter_num", 1)
-                    new_sl["chapter_title"] = plan["slides"][idx].get("chapter_title", plan.get("title", ""))
-                    plan["slides"][idx] = new_sl
-                    invalidate_slide_media(work_dir, idx)
-                    changed = True
-            if changed:
-                out_pptx = agent_pptx_designer(plan, work_dir, out_pptx)
-                qa_summary = f"تم التصحيح وإعادة البناء (جولة {r}) ✅"
-        except Exception as e:
-            log_step(f"[QA_FIXER_ERR] {e}")
-            break
-
-    return out_pptx, qa_summary
-
-
-def compose_tiktok_frame(slide_img_path: Path, slide_idx: int, total_frames: int, deck_slides_count: int, theme: dict, lang: str, out_path: Path):
-    canvas = Image.new("RGB", (1080, 1920), theme["bg"])
-    draw = ImageDraw.Draw(canvas)
-
-    bg_r, bg_g, bg_b = theme["bg"]
-    cd_r, cd_g, cd_b = theme["card"]
-    for y in range(0, 1920, 4):
-        ratio = abs((y / 960.0) - 1.0)
-        r = int(cd_r + (bg_r - cd_r) * ratio)
-        g = int(cd_g + (bg_g - cd_g) * ratio)
-        b = int(cd_b + (bg_b - cd_b) * ratio)
-        draw.rectangle([0, y, 1080, y + 4], fill=(r, g, b))
-
-    sl_img = Image.open(slide_img_path).convert("RGB")
-    target_w = 1020
-    target_h = int(sl_img.height * (target_w / sl_img.width))
-    sl_img = sl_img.resize((target_w, target_h), Image.Resampling.LANCZOS)
-    y_slide = (1920 - target_h) // 2 + 20
-
-    lang_l = (lang or "").lower()
-    if lang_l.startswith("fr"):
-        hook_txt = "Présentation PowerPoint Pro"
-        sub_txt = f"{deck_slides_count} diapositives  •  {theme['name']}"
-        cta_txt = "Commande via le lien en bio"
-    elif lang_l.startswith("en"):
-        hook_txt = "Pro PowerPoint Showcase"
-        sub_txt = f"{deck_slides_count} slides  •  {theme['name']}"
-        cta_txt = "Order via the link in bio"
-    else:
-        hook_txt = "تصميم عرض PowerPoint احترافي"
-        sub_txt = f"{deck_slides_count} شريحة  •  {theme['name']}"
-        cta_txt = "للطلب انقر على الرابط في البايو"
-
-    f_hook = load_pil_font(50, bold=True)
-    f_sub = load_pil_font(30, bold=False)
-    draw_centered_text(canvas, 540, 290, hook_txt, f_hook, theme["text"])
-    draw.rounded_rectangle([240, 350, 840, 412], radius=31, fill=theme["card"], outline=theme["accent"], width=2)
-    draw_centered_text(canvas, 540, 381, sub_txt, f_sub, theme["accent"])
-
-    bar_w = int(1020 * ((slide_idx + 1) / max(1, total_frames)))
-    draw.rounded_rectangle([30, y_slide - 34, 1050, y_slide - 24], radius=5, fill=theme["line"])
-    draw.rounded_rectangle([30, y_slide - 34, 30 + bar_w, y_slide - 24], radius=5, fill=theme["accent"])
-
-    draw.rounded_rectangle([24, y_slide - 6, 1056, y_slide + target_h + 6], radius=20, fill=theme["accent"])
-    canvas.paste(sl_img, (30, y_slide))
-
-    cta_y = y_slide + target_h + 105
-    f_cta = load_pil_font(34, bold=True)
-    draw.rounded_rectangle([140, cta_y - 42, 940, cta_y + 42], radius=42, fill=theme["accent"])
-    cta_txt_color = (248, 250, 252) if theme["is_light"] else theme["bg"]
-    draw_centered_text(canvas, 540, cta_y, cta_txt, f_cta, cta_txt_color)
-
-    canvas.save(out_path, quality=94)
-
-
-def fetch_auto_music(query: str, work_dir: Path, last_music: str = "") -> tuple[Path | None, str]:
-    local_tracks = sorted(MUSIC_DIR.glob("*.mp3")) if MUSIC_DIR.exists() else []
-    if local_tracks:
-        candidates = [t for t in local_tracks if t.name != last_music] or local_tracks
-        q_words = [w.lower() for w in re.findall(r"[a-zA-Z0-9]+", query or "")]
-        matched = [t for t in candidates if any(w in t.stem.lower() for w in q_words)]
-        chosen = random.choice(matched or candidates)
-        return chosen, chosen.name
-
-    fallback_mp3 = work_dir / "fallback_bgm.mp3"
-    try:
-        freq = random.choice([380, 450, 520])
-        subprocess.run(
-            ["ffmpeg", "-y", "-f", "lavfi", "-i", f"anoisesrc=d=30:c=pink:a=0.04,lowpass=f={freq},highpass=f=80", "-c:a", "libmp3lame", "-b:a", "128k", str(fallback_mp3)],
-            check=True,
-            timeout=25,
-        )
-        if fallback_mp3.exists() and fallback_mp3.stat().st_size > 1000:
-            return fallback_mp3, f"synth_{freq}"
-    except Exception as e:
-        log_step(f"[FALLBACK_MUSIC_WARN] {e}")
-    return None, ""
-
-
-def get_slide_count(pptx_path: Path) -> int:
-    try:
-        return max(1, len(Presentation(str(pptx_path)).slides))
-    except Exception:
-        return 4
-
-
-def _is_video_mostly_black(mp4_path: Path) -> bool:
-    sample_png = mp4_path.with_suffix(".sample.png")
-    try:
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-ss", "00:00:02", "-i", str(mp4_path), "-frames:v", "1", str(sample_png)],
-            check=True, timeout=15,
-        )
-        if not sample_png.exists():
-            return True
-        im = Image.open(sample_png).convert("RGB")
-        mean_l = sum(ImageStat.Stat(im).mean) / 3.0
-        return mean_l < 8.0
-    except Exception:
-        return True
-    finally:
-        if sample_png.exists():
-            try:
-                sample_png.unlink()
-            except Exception:
-                pass
-
-
-def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: float = 2.6, fps: int = 24) -> bool:
-    if not (shutil.which("Xvfb") and shutil.which("libreoffice") and shutil.which("xdotool") and shutil.which("ffmpeg")):
-        return False
-
-    slides = get_slide_count(pptx_path)
-    total_sec = max(6.0, slides * seconds_per_slide + 2.0)
-    display = ":99"
-    runtime_dir = Path("/tmp/xdg_runtime")
-    runtime_dir.mkdir(parents=True, exist_ok=True)
-
-    lo_profile = Path("/tmp/lo_profile")
-    lo_user = lo_profile / "user"
-    lo_user.mkdir(parents=True, exist_ok=True)
-    (lo_user / "registrymodifications.xcu").write_text(
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema">\n'
-        '  <item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="ShowTipOfTheDay" oor:op="fuse"><value>false</value></prop></item>\n'
-        '  <item oor:path="/org.openoffice.Setup/Office"><prop oor:name="ooSetupInstCompleted" oor:op="fuse"><value>true</value></prop></item>\n'
-        '</oor:items>\n',
-        encoding="utf-8",
-    )
-
-    env = os.environ.copy()
-    env["DISPLAY"] = display
-    env["HOME"] = "/tmp"
-    env["XDG_RUNTIME_DIR"] = str(runtime_dir)
-
-    raw_capture = out_mp4.with_suffix(".capture.mp4")
-    xvfb = wm = lo = rec = None
-    try:
-        xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1280x720x24", "-ac"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1.2)
-        if shutil.which("openbox"):
-            wm = subprocess.Popen(["openbox"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(0.6)
-        lo = subprocess.Popen(
-            [
-                "libreoffice",
-                f"-env:UserInstallation=file://{lo_profile}",
-                "--norestore", "--nofirststartwizard", "--nologo",
-                "--impress", "--show", str(pptx_path),
-            ],
-            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        time.sleep(6.0)
-
-        subprocess.run(
-            ["xdotool", "search", "--name", "Welcome", "windowclose"],
-            env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        time.sleep(1.0)
-
-        rec = subprocess.Popen(
-            [
-                "ffmpeg", "-y", "-loglevel", "error",
-                "-video_size", "1280x720", "-framerate", str(fps),
-                "-f", "x11grab", "-i", f"{display}.0",
-                "-t", f"{total_sec:.2f}",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast",
-                str(raw_capture),
-            ],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        for _ in range(max(0, slides - 1)):
-            time.sleep(seconds_per_slide)
-            subprocess.run(["xdotool", "key", "--clearmodifiers", "Right"], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        rec.wait(timeout=int(total_sec) + 35)
-        if not raw_capture.exists() or raw_capture.stat().st_size < 10000:
-            return False
-        if _is_video_mostly_black(raw_capture):
-            log_step("[VIDEO_RECORD_WARN] Recorded capture is mostly black; falling back.")
-            return False
-
-        vf = (
-            "scale=1080:-2:force_original_aspect_ratio=decrease,"
-            "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#0b0f19,"
-            "fps=24"
-        )
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw_capture), "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4)],
-            check=True, timeout=90,
-        )
-        return out_mp4.exists() and out_mp4.stat().st_size > 10000
-    except Exception as e:
-        log_step(f"[VIDEO_RECORD_WARN] {e}")
-        return False
-    finally:
-        for p in (rec, lo, wm, xvfb):
-            if p and p.poll() is None:
-                p.terminate()
-                try:
-                    p.wait(timeout=3)
-                except Exception:
-                    p.kill()
-        if raw_capture.exists():
-            try:
-                raw_capture.unlink()
-            except Exception:
-                pass
-
-
-def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path, last_music: str = "") -> tuple[Path, str]:
-    raw_mp4 = work_dir / "raw_tiktok.mp4"
-    log_step("[VIDEO] Attempting live LibreOffice Impress recording...")
-    recorded_ok = record_impress_video(pptx_path, raw_mp4, seconds_per_slide=2.6, fps=24)
-
-    if not recorded_ok:
-        pdf_path = work_dir / f"{pptx_path.stem}.pdf"
-        log_step("[VIDEO] Fallback: Converting PPTX to PDF via LibreOffice...")
-        subprocess.run(["libreoffice", "--headless", "--convert-to", "pdf", "--outdir", str(work_dir), str(pptx_path)], check=True, timeout=90)
-        log_step("[VIDEO] Rendering PDF slides to PNG...")
-        subprocess.run(["pdftoppm", "-png", "-r", "160", str(pdf_path), str(work_dir / "slide")], check=True, timeout=60)
-        imgs = sorted(work_dir.glob("slide-*.png"))
-        if not imgs:
-            raise RuntimeError("No slide images generated.")
-
-        deck_slides_count = len(imgs)
-        if len(imgs) > 10:
-            step = (len(imgs) - 1) / 8.0
-            picked_idx = sorted(set(round(i * step) for i in range(9)))
-            imgs = [imgs[i] for i in picked_idx]
-
-        dur = 1.9
-        fade_d = 0.22
-        clips = []
-        lang = plan.get("language", "Arabic")
-        log_step(f"[VIDEO] Encoding {len(imgs)} TikTok clips with clean per-slide fades...")
-        for i, img in enumerate(imgs):
-            tk_frame = work_dir / f"tk_{i:02d}.jpg"
-            compose_tiktok_frame(img, i, len(imgs), deck_slides_count, plan["theme"], lang, tk_frame)
-            clip = work_dir / f"clip_{i:02d}.mp4"
-            fade_out_start = max(0.1, dur - fade_d)
-            vf = f"scale=1080:1920,fps=30,fade=t=in:st=0:d={fade_d},fade=t=out:st={fade_out_start:.2f}:d={fade_d},format=yuv420p"
-            subprocess.run(
-                ["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(tk_frame), "-vf", vf, "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)],
-                check=True, timeout=45,
-            )
-            clips.append(clip)
-
-        if len(clips) == 1:
-            clips[0].replace(raw_mp4)
-        else:
-            concat_file = work_dir / "clips.txt"
-            concat_file.write_text("\n".join(f"file '{c.resolve()}'" for c in clips), encoding="utf-8")
-            subprocess.run(
-                ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw_mp4)],
-                check=True, timeout=90,
-            )
-
-    final_mp4 = work_dir / f"{pptx_path.stem}_tiktok.mp4"
-    music_query = plan.get("trend_brief", {}).get("music_query", "lofi chill beat")
-    track, music_used = fetch_auto_music(music_query, work_dir, last_music=last_music)
-    log_step(f"[VIDEO] Selected audio track: {music_used or 'none'}")
-    if track and track.exists():
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw_mp4), "-i", str(track), "-filter_complex", "[1:a]volume=0.45[a]", "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-shortest", str(final_mp4)],
-            check=True, timeout=60,
-        )
-    else:
-        raw_mp4.rename(final_mp4)
-    return final_mp4, music_used
-
-
-def get_zernio_tiktok_account_id() -> str:
-    if ZERNIO_ACCOUNT_ID:
-        return ZERNIO_ACCOUNT_ID
-    try:
-        req = urllib.request.Request(f"{ZERNIO_BASE_URL}/accounts", headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=20) as res:
-            data = json.loads(res.read().decode("utf-8", errors="ignore"))
-        accounts = data if isinstance(data, list) else (data.get("accounts") or data.get("data") or [])
-        for acc in accounts:
-            plat = str(acc.get("platform") or acc.get("provider") or acc.get("network") or "").lower()
-            if "tiktok" in plat:
-                acc_id = str(acc.get("_id") or acc.get("id") or acc.get("accountId") or "").strip()
-                if acc_id:
-                    return acc_id
-    except Exception as e:
-        log_step(f"[ZERNIO_ACC_ERR] {e}")
-    return ""
-
-
-def auto_post_tiktok_zernio(mp4_path: Path, caption: str) -> str:
-    if not ZERNIO_API_KEY:
-        return "لم يُفعّل بعد (أضف ZERNIO_API_KEY في Secrets)"
-    account_id = get_zernio_tiktok_account_id()
-    if not account_id:
-        return "لم يتم العثور على حساب TikTok مرتبط في Zernio"
-    try:
-        presign_payload = json.dumps({"filename": mp4_path.name, "contentType": "video/mp4"}).encode()
-        req_pre = urllib.request.Request(
-            f"{ZERNIO_BASE_URL}/media/presign",
-            data=presign_payload,
-            headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req_pre, timeout=25) as res:
-            pre_data = json.loads(res.read().decode("utf-8", errors="ignore"))
-
-        upload_url = pre_data.get("uploadUrl") or pre_data.get("presignedUrl") or (pre_data.get("data") or {}).get("uploadUrl")
-        media_url = pre_data.get("publicUrl") or pre_data.get("url") or pre_data.get("fileUrl") or (pre_data.get("data") or {}).get("publicUrl")
-        if not upload_url or not media_url:
-            return f"فشل Presign: {str(pre_data)[:180]}"
-
-        put_res = subprocess.check_output(
-            ["curl", "-sSL", "--connect-timeout", "15", "--max-time", "60", "-w", "\nHTTP:%{http_code}", "-X", "PUT", "-H", "Content-Type: video/mp4", "--data-binary", f"@{mp4_path}", upload_url],
-            text=True,
-            timeout=70,
-        )
-        if "HTTP:200" not in put_res and "HTTP:201" not in put_res and "HTTP:204" not in put_res:
-            return f"فشل رفع PUT: {put_res[-120:]}"
-
-        def _send_post(with_privacy: bool):
-            plat_obj = {"platform": "tiktok", "accountId": account_id}
-            if with_privacy:
-                plat_obj["platformSpecificData"] = {"privacy_level": TIKTOK_PRIVACY_LEVEL}
-            payload = {
-                "content": caption[:2000],
-                "platforms": [plat_obj],
-                "mediaItems": [{"type": "video", "url": media_url}],
-            }
-            if TIKTOK_PUBLISH_MODE.lower() == "direct":
-                payload["publishNow"] = True
-            req = urllib.request.Request(
-                f"{ZERNIO_BASE_URL}/posts",
-                data=json.dumps(payload).encode(),
-                headers={"Authorization": f"Bearer {ZERNIO_API_KEY}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=35) as res:
-                return json.loads(res.read().decode("utf-8", errors="ignore")), res.status
-
-        try:
-            res_body, code = _send_post(with_privacy=True)
-        except urllib.error.HTTPError as e:
-            if e.code == 400:
-                res_body, code = _send_post(with_privacy=False)
-            else:
-                raise
-
-        post_status = (res_body.get("post") or {}).get("status", code)
-        return f"تم الإرسال إلى TikTok ({TIKTOK_PUBLISH_MODE}) — الحالة: {post_status} ✅"
-    except urllib.error.HTTPError as e:
-        err_txt = e.read().decode("utf-8", errors="ignore")[:200]
-        return f"خطأ Zernio ({e.code}): {err_txt}"
-    except Exception as e:
-        return f"خطأ Zernio: {e}"
-
-
-def deliver_to_drive_and_worker(pptx_path: Path, order_id: str) -> str:
-    if not (GOOGLE_SCRIPT_URL and GOOGLE_SECRET):
-        log_step(f"[DRIVE_DELIVER_SKIP] url={bool(GOOGLE_SCRIPT_URL)} secret={bool(GOOGLE_SECRET)}")
-        return ""
-    try:
-        raw_b64 = base64.b64encode(pptx_path.read_bytes()).decode("ascii")
-        payload = {
-            "secret": GOOGLE_SECRET,
-            "action": "upload_file",
-            "filename": pptx_path.name,
-            "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            "base64": raw_b64,
+    const url = new URL(request.url);
+    const urlPath = url.pathname;
+
+    if (urlPath === "/web-order") {
+      try {
+        const body = await request.json();
+        const result = await handleWebOrderIntake(body, env, ctx);
+        return new Response(JSON.stringify(result), {
+          status: result.ok ? 200 : 400,
+          headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ ok: false, error: err.message }), {
+          status: 400,
+          headers: { "Content-Type": "application/json", ...CORS_HEADERS },
+        });
+      }
+    }
+
+    if (urlPath === "/tiktok-order") {
+      const secret = getTikTokSecret(env);
+      const provided = (request.headers.get("X-Agent-Secret") || "").trim();
+      if (!secret || provided !== secret) return new Response("Forbidden", { status: 403 });
+      try {
+        const body = await request.json();
+        const result = await handleTikTokOrderIntake(body, env, ctx);
+        return new Response(JSON.stringify(result), { status: 200, headers: { "Content-Type": "application/json" } });
+      } catch (err) {
+        return new Response(JSON.stringify({ ok: false, error: err.message }), { status: 400, headers: { "Content-Type": "application/json" } });
+      }
+    }
+
+    if (urlPath === "/deliver-order") {
+      const secret = getTikTokSecret(env);
+      const provided = (request.headers.get("X-Agent-Secret") || "").trim();
+      if (!secret || provided !== secret) return new Response("Forbidden", { status: 403 });
+      try {
+        const body = await request.json();
+        const result = await handleOrderDelivery(body, env, ctx);
+        return new Response(JSON.stringify(result), { status: result.ok ? 200 : 404, headers: { "Content-Type": "application/json" } });
+      } catch (err) {
+        return new Response(JSON.stringify({ ok: false, error: err.message }), { status: 400, headers: { "Content-Type": "application/json" } });
+      }
+    }
+
+    if (urlPath === "/register-pc") {
+      try {
+        const data = await request.json();
+        const pcSecret = getPcSecret(env);
+        const cleanUrl = String(data.url || "").trim().replace(/\/$/, "");
+        if (!pcSecret || data.secret !== pcSecret || !isValidHttpsUrl(cleanUrl)) {
+          return new Response("Forbidden", { status: 403 });
         }
-        if DRIVE_FOLDER_ID:
-            payload["folder_id"] = DRIVE_FOLDER_ID
-        req = urllib.request.Request(
-            GOOGLE_SCRIPT_URL,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=UA_HEADERS,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=60) as res:
-            raw_body = res.read().decode("utf-8", errors="ignore")
-        log_step(f"[DRIVE_DELIVER_RAW] {raw_body[:300]}")
-        data = json.loads(raw_body)
-        drive_url = str(data.get("url") or data.get("drive_url") or data.get("fileUrl") or "").strip()
-        if not drive_url:
-            log_step(f"[DRIVE_DELIVER_WARN] Missing URL in response: {data}")
-            return ""
-        if order_id and WORKER_DELIVER_URL and AGENT_SECRET:
-            d_req = urllib.request.Request(
-                WORKER_DELIVER_URL,
-                data=json.dumps({"order_id": order_id, "drive_url": drive_url}).encode("utf-8"),
-                headers={"Content-Type": "application/json", "X-Agent-Secret": AGENT_SECRET},
-                method="POST",
-            )
-            with urllib.request.urlopen(d_req, timeout=30) as d_res:
-                log_step(f"[DRIVE_DELIVER] Worker updated: {d_res.read().decode('utf-8', errors='ignore')[:200]}")
-        else:
-            log_step(f"[DRIVE_DELIVER_SKIP_WORKER] order_id={bool(order_id)} worker_url={bool(WORKER_DELIVER_URL)} secret={bool(AGENT_SECRET)}")
-        return drive_url
-    except Exception as e:
-        log_step(f"[DRIVE_DELIVER_WARN] {e}")
-        return ""
+        const prevUrl = await env.MEMORY.get("pc_tunnel_url");
+        await env.MEMORY.put("pc_tunnel_url", cleanUrl);
 
-
-def tg_send_text(text: str):
-    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        log_step(text)
-        return
-    url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
-    req = urllib.request.Request(url, data=json.dumps({"chat_id": TELEGRAM_CHAT_ID, "text": text[:3900]}).encode(), headers={"Content-Type": "application/json"})
-    urllib.request.urlopen(req, timeout=20).read()
-
-
-def tg_send_file(endpoint: str, field: str, filepath: Path, caption: str):
-    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        return
-    try:
-        subprocess.run(
-            ["curl", "-s", "--connect-timeout", "15", "--max-time", "60", "-X", "POST", f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{endpoint}", "-F", f"chat_id={TELEGRAM_CHAT_ID}", "-F", f"{field}=@{filepath}", "-F", f"caption={caption[:950]}"],
-            check=False,
-            timeout=70,
-        )
-    except Exception as e:
-        log_step(f"[TG_SEND_WARN] {endpoint}: {e}")
-
-
-def handle_add_order(client: str, topic: str, pages: int, paid: bool):
-    log = load_log()
-    price = calculate_price_da(pages)
-    order = {
-        "id": f"ORD-{len(log['orders']) + 1:03d}",
-        "date": today_str(),
-        "client": client or "Customer",
-        "topic": topic or "Custom PPTX",
-        "pages": pages,
-        "price_da": price,
-        "status": "paid" if paid else "waiting_payment_confirmation",
+        const allowedChatId = String(env.ALLOWED_CHAT_ID || "").trim();
+        if (allowedChatId && env.TELEGRAM_TOKEN && cleanUrl !== prevUrl) {
+          const nowAlgeria = new Date().toLocaleString("en-CA", { timeZone: "Africa/Algiers", hour12: false });
+          ctx.waitUntil(
+            sendTelegram(
+              env.TELEGRAM_TOKEN,
+              allowedChatId,
+              `🟢 حاسوبك اشتغل واتصل الآن بالبوت (${nowAlgeria})\nجاهز لاستقبال الأوامر وتصوير الشاشة!`
+            ).catch(() => {})
+          );
+        }
+        return new Response("Registered", { status: 200 });
+      } catch {
+        return new Response("Bad Request", { status: 400 });
+      }
     }
-    log["orders"].append(order)
-    save_log(log)
-    status_ar = "مؤكد الدفع ✅" if paid else "بانتظار تأكيد استلام BaridiMob ⏳"
-    tg_send_text(f"🧾 طلب جديد ({order['id']})\n• العميل: {order['client']}\n• الموضوع: {order['topic']}\n• الصفحات: {pages} | السعر: {price} دج\n• الحالة: {status_ar}\n💳 RIP: `{BARIDIMOB_RIP}`")
 
+    if (urlPath === "/phone-report") {
+      const phoneSecret = getPhoneSecret(env);
+      const providedSecret = (request.headers.get("X-Agent-Secret") || "").trim();
+      if (!phoneSecret || providedSecret !== phoneSecret) return new Response("Forbidden", { status: 403 });
+      const allowedChatId = String(env.ALLOWED_CHAT_ID || "").trim();
+      if (!allowedChatId) return new Response("ALLOWED_CHAT_ID is not configured", { status: 400 });
+      const headerMime = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      const buffer = await request.arrayBuffer();
+      if (buffer.byteLength === 0) return new Response("Empty Body", { status: 400 });
+      if (buffer.byteLength > 8 * 1024 * 1024) return new Response("Payload Too Large", { status: 413 });
+      ctx.waitUntil(handlePhoneReport(buffer, headerMime, allowedChatId, env));
+      return new Response("Received", { status: 200 });
+    }
 
-def run_daily_report():
-    log = load_log()
-    today = today_str()
-    today_projects = [p for p in log.get("projects", []) if p.get("date") == today]
-    today_orders = [o for o in log.get("orders", []) if o.get("date") == today]
-    paid_rev = sum(int(o.get("price_da", 0)) for o in today_orders if o.get("status") == "paid")
-    pending_cnt = sum(1 for o in today_orders if o.get("status") != "paid")
+    if (urlPath === "/phone-file") {
+      const phoneSecret = getPhoneSecret(env);
+      const providedSecret = (request.headers.get("X-Agent-Secret") || "").trim();
+      if (!phoneSecret || providedSecret !== phoneSecret) return new Response("Forbidden", { status: 403 });
+      const allowedChatId = String(env.ALLOWED_CHAT_ID || "").trim();
+      if (!allowedChatId) return new Response("ALLOWED_CHAT_ID is not configured", { status: 400 });
+      const headerMime = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      const buffer = await request.arrayBuffer();
+      if (buffer.byteLength === 0) {
+        ctx.waitUntil(sendTelegram(env.TELEGRAM_TOKEN, allowedChatId, "❌ لم يُعثر على الملف أو أن حجمه فارغ داخل مجلد `Download/bot_share`.").catch(() => {}));
+        return new Response("Empty Body", { status: 400 });
+      }
+      if (buffer.byteLength > 20 * 1024 * 1024) {
+        ctx.waitUntil(sendTelegram(env.TELEGRAM_TOKEN, allowedChatId, "❌ حجم الملف كبير جداً للإرسال عبر البوت.").catch(() => {}));
+        return new Response("Payload Too Large", { status: 413 });
+      }
+      const queryName = (url.searchParams.get("name") || "").trim();
+      ctx.waitUntil(handlePhoneFile(buffer, headerMime, queryName, allowedChatId, env));
+      return new Response("Received", { status: 200 });
+    }
 
-    tg_send_text(
-        f"📊 التقرير اليومي لمصنع PowerPoint & TikTok ({today})\n"
-        f"• العروض والفيديوهات المنتجة اليوم: {len(today_projects)}\n"
-        f"• الطلبات المسجلة: {len(today_orders)} (بانتظار التأكيد: {pending_cnt})\n"
-        f"• المداخيل المؤكدة (BaridiMob): {paid_rev} دج\n\n"
-        f"💳 RIP: `{BARIDIMOB_RIP}`"
-    )
+    let update;
+    try {
+      update = await request.json();
+    } catch {
+      return new Response("Bad Request", { status: 400 });
+    }
 
+    if (update.callback_query) {
+      ctx.waitUntil(handleTelegramCallback(update.callback_query, env));
+      return new Response("OK", { status: 200 });
+    }
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--mode", default="produce", choices=["produce", "report", "add_order"])
-    parser.add_argument("--topic", default="")
-    parser.add_argument("--lang", default="")
-    parser.add_argument("--pages", type=int, default=10)
-    parser.add_argument("--client", default="")
-    parser.add_argument("--paid", default="false")
-    parser.add_argument("--template", default="")
-    parser.add_argument("--order-id", default="")
-    args = parser.parse_args()
+    const message = update.message;
+    if (!message || (!message.text && !message.photo && !message.voice)) {
+      return new Response("OK", { status: 200 });
+    }
 
-    if args.mode == "report":
-        run_daily_report()
-        return
-    if args.mode == "add_order":
-        handle_add_order(args.client, args.topic, args.pages, args.paid.lower() == "true")
-        return
+    ctx.waitUntil(handleMessage(message, env));
+    return new Response("OK", { status: 200 });
+  },
+};
 
-    log = load_log()
-    projects = log.get("projects", [])
-    used_topics = [p.get("title", "") for p in projects]
-    last_style = projects[-1].get("theme", "") if projects else ""
-    last_music = projects[-1].get("music", "") if projects else ""
-    last_template = projects[-1].get("template", "") if projects else ""
+async function handleWebOrderIntake(payload, env, ctx) {
+  const topic = String(payload.topic || "").trim();
+  const email = String(payload.email || "").trim();
+  const receiptBase64 = String(payload.receipt_base64 || "").trim();
+  const receiptMime = String(payload.receipt_mime || "image/jpeg").trim();
 
-    log_step("[1/6] Trend Scout starting...")
-    trend_brief = agent_trend_scout(args.topic.strip(), args.lang.strip(), used_topics)
-    log_step(f"[1/6] Topic: {trend_brief.get('chosen_topic')} ({trend_brief.get('language')})")
+  if (!topic || !email || !receiptBase64) {
+    return { ok: false, error: "الموضوع والبريد الإلكتروني وصورة الوصل مطلوبة." };
+  }
 
-    log_step("[2/6] Art Director & Chapter Writer starting...")
-    plan = agent_art_director(trend_brief, args.pages, last_style_name=last_style)
-    plan["last_template"] = last_template
-    plan["target_pages"] = args.pages
-    slides, refs = generate_all_slides_by_chapter(plan, args.pages)
-    plan["slides"] = slides
-    plan["references"] = refs
-    log_step(f"[2/6] Planned {len(slides) + 2} slides | Style: {plan['theme']['name']}")
+  const language = String(payload.language || "Arabic").trim();
+  const pages = Math.min(30, Math.max(5, Number(payload.pages) || 10));
+  const style = String(payload.style || "Apple Dark Cyan").trim();
+  const outline = String(payload.outline || "").trim().slice(0, 1500);
+  const contact = String(payload.contact || "").trim();
+  const uiLang = String(payload.ui_lang || "ar").trim().toLowerCase();
+  const priceDa = calculatePriceDa(pages);
+  const orderId = `WEB-${Date.now().toString(36).toUpperCase()}`;
 
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
-    work_dir = OUTPUT_ROOT / f"run_{stamp}"
-    work_dir.mkdir(parents=True, exist_ok=True)
+  const orderRecord = {
+    order_id: orderId,
+    source: "web_portal",
+    client_handle: contact || email,
+    email,
+    contact,
+    topic,
+    language,
+    pages,
+    style,
+    outline,
+    ui_lang: uiLang,
+    price_da: priceDa,
+    rip: BARIDIMOB_RIP,
+    status: "awaiting_payment",
+    created_at: new Date().toISOString(),
+  };
 
-    log_step("[3/6] Designing PPTX (V6.5 + 30-Slide Template Library)...")
-    pptx_path = agent_pptx_designer(plan, work_dir, work_dir / f"presentation_{stamp}.pptx", preferred_template=args.template.strip())
+  await env.MEMORY.put(`tiktok_order:${orderId}`, JSON.stringify(orderRecord));
+  await env.MEMORY.put("last_tiktok_order_id", orderId);
 
-    log_step("[4/6] Final QA Critic Loop...")
-    pptx_path, qa_status = agent_final_qa_loop(plan, work_dir, pptx_path, max_rounds=2)
-    log_step(f"[4/6] QA Result: {qa_status}")
+  const tasks = [];
 
-    log_step("[5/6] Producing TikTok Video...")
-    mp4_path, music_used = agent_video_producer(pptx_path, plan, work_dir, last_music=last_music)
-    log_step(f"[5/6] Video ready: {mp4_path.name}")
+  if (env.GOOGLE_SCRIPT_URL && getGoogleSecret(env)) {
+    let subject = `تم استلام طلبك (${orderId}) — ProSlides DZ`;
+    let body =
+      `مرحباً،\n\n` +
+      `تم استلام طلبك لتصميم عرض PowerPoint بنجاح وهو الآن قيد مراجعة وصل الدفع.\n` +
+      `• رقم الطلب: ${orderId}\n` +
+      `• الموضوع: ${topic}\n` +
+      `• اللغة: ${language} | الشرائح: ${pages} | الستايل: ${style}\n` +
+      `• السعر: ${priceDa} دج\n\n` +
+      `عرضك سيبقى خاصاً 100%، وبمجرد تأكيد الدفع سيبدأ النظام تلقائياً بتصميمه وإرسال رابط Google Drive إلى هذا البريد.\n\nProSlides DZ`;
 
-    log_step("[6/6] Publishing to TikTok & sending to Telegram...")
-    clean_caption = _fix_hashtag_spacing(plan.get("tiktok_caption", ""))
-    lang_l = str(plan.get("language", "Arabic")).lower()
-    if lang_l.startswith("fr"):
-        bio_cta = "📌 Pour commander votre présentation pro, cliquez sur le lien en bio 👇"
-        has_cta = "bio" in clean_caption.lower()
-    elif lang_l.startswith("en"):
-        bio_cta = "📌 To order a custom pro presentation, click the link in bio 👇"
-        has_cta = "bio" in clean_caption.lower()
-    else:
-        bio_cta = "📌 لطلب عرض PowerPoint احترافي مخصص، انقر على الرابط في البايو 👇"
-        has_cta = "البايو" in clean_caption
+    if (uiLang === "fr") {
+      subject = `Commande reçue (${orderId}) — ProSlides DZ`;
+      body =
+        `Bonjour,\n\n` +
+        `Votre commande PowerPoint a bien été reçue et est en attente de vérification du reçu BaridiMob.\n` +
+        `• Commande : ${orderId}\n• Sujet : ${topic}\n• Langue : ${language} | Slides : ${pages} | Style : ${style}\n• Prix : ${priceDa} DA\n\n` +
+        `Votre présentation reste 100% confidentielle. Dès confirmation, vous recevrez le lien Google Drive par email.\n\nProSlides DZ`;
+    } else if (uiLang === "en") {
+      subject = `Order Received (${orderId}) — ProSlides DZ`;
+      body =
+        `Hello,\n\n` +
+        `We have received your PowerPoint order and your BaridiMob receipt is under review.\n` +
+        `• Order ID: ${orderId}\n• Topic: ${topic}\n• Language: ${language} | Slides: ${pages} | Style: ${style}\n• Price: ${priceDa} DZA\n\n` +
+        `Your deck stays 100% private. Once verified, your Google Drive link will be emailed to you automatically.\n\nProSlides DZ`;
+    }
 
-    if not has_cta:
-        clean_caption = f"{bio_cta}\n\n{clean_caption}".strip()
-    plan["tiktok_caption"] = clean_caption
-    post_status = auto_post_tiktok_zernio(mp4_path, clean_caption)
-    log_step(f"[6/6] TikTok status: {post_status}")
+    tasks.push(callGoogleScript(env.GOOGLE_SCRIPT_URL, "send_email", { to: email, subject, body }, env).catch(() => {}));
+  }
 
-    drive_url = deliver_to_drive_and_worker(pptx_path, args.order_id.strip())
+  const allowedChatId = String(env.ALLOWED_CHAT_ID || "").trim();
+  if (allowedChatId && env.TELEGRAM_TOKEN) {
+    const caption =
+      `🌐 طلب موقع جديد (${orderId})\n` +
+      `• الموضوع: ${topic}\n` +
+      `• اللغة: ${language} | الشرائح: ${pages}\n` +
+      `• الستايل: ${style}\n` +
+      `• السعر: ${priceDa} دج\n` +
+      `• البريد: ${email}\n` +
+      (contact ? `• تواصل: ${contact}\n` : "") +
+      (outline ? `• الخطة: ${outline.slice(0, 260)}\n` : "") +
+      `\n⏳ بانتظار تأكيدك للدفع لتشغيل المصنع الخاص:`;
 
-    actual_slides = get_slide_count(pptx_path)
-    tpl_used = plan.get("used_template", "creative_v6_5")
-    caption = (
-        f"🎬 فيديو TikTok سينمائي V6.5 ({plan['language']} | {plan['theme']['name']} | {tpl_used})\n"
-        f"📌 العنوان: {plan['title']}\n"
-        f"📑 عدد الشرائح: {actual_slides} | 🛡️ الناقد: {qa_status}\n"
-        f"📡 حالة النشر على TikTok: {post_status}\n"
-        + (f"☁️ Google Drive: {drive_url}\n" if drive_url else "")
-        + f"\n📝 وصف النشر:\n{plan.get('tiktok_caption', '')}\n"
-        f"📲 رابط واتساب للرد على الزبائن: {WHATSAPP_LINK}\n"
-        f"💳 BaridiMob RIP: {BARIDIMOB_RIP}"
-    )
-    tg_send_file("sendVideo", "video", mp4_path, caption)
-    tg_send_file("sendDocument", "document", pptx_path, f"📎 ملف البوربوينت V6.5 ({tpl_used}) — السعر للعميل: {calculate_price_da(actual_slides)} دج")
+    const replyMarkup = {
+      inline_keyboard: [
+        [
+          { text: "✅ تأكيد الدفع وتشغيل المصنع", callback_data: `pay_ok:${orderId}` },
+          { text: "❌ رفض الطلب", callback_data: `pay_no:${orderId}` },
+        ],
+      ],
+    };
 
-    log["projects"].append({
-        "date": today_str(),
-        "created_at": now_iso(),
-        "title": plan["title"],
-        "language": plan["language"],
-        "theme": plan["theme"]["name"],
-        "template": tpl_used,
-        "music": music_used,
-        "slides_count": actual_slides,
-        "qa_status": qa_status,
-        "tiktok_status": post_status,
-        "drive_url": drive_url,
-        "order_id": args.order_id.strip(),
-        "pptx": str(pptx_path),
-        "video": str(mp4_path),
-    })
-    save_log(log)
-    log_step("[DONE] Factory run completed successfully.")
+    tasks.push(sendTelegramPhoto(env.TELEGRAM_TOKEN, allowedChatId, receiptBase64, receiptMime, caption, replyMarkup).catch(() => {}));
+  }
 
+  if (ctx?.waitUntil) ctx.waitUntil(Promise.all(tasks));
+  else await Promise.all(tasks);
 
-if __name__ == "__main__":
-    main()
+  return { ok: true, order_id: orderId, status: "awaiting_payment", price_da: priceDa };
+}
+
+async function handleTelegramCallback(callbackQuery, env) {
+  const chatId = callbackQuery?.message?.chat?.id;
+  const allowedChatId = String(env.ALLOWED_CHAT_ID || "").trim();
+  if (!chatId || (allowedChatId && String(chatId) !== allowedChatId)) return;
+
+  const data = String(callbackQuery.data || "");
+  await answerCallbackQuery(env.TELEGRAM_TOKEN, callbackQuery.id, "جاري التنفيذ...").catch(() => {});
+
+  if (data.startsWith("pay_ok:")) {
+    const orderId = data.slice("pay_ok:".length).trim().toUpperCase();
+    const key = `tiktok_order:${orderId}`;
+    const order = await env.MEMORY.get(key, { type: "json" });
+    if (!order) {
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, `❌ لم يتم العثور على الطلب \`${orderId}\`.`);
+      return;
+    }
+    if (order.status === "paid_processing" || order.status === "delivered") {
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, `ℹ️ الطلب \`${orderId}\` تم تأكيده مسبقاً (${order.status}).`);
+      return;
+    }
+
+    order.status = "paid_processing";
+    order.paid_at = new Date().toISOString();
+    await env.MEMORY.put(key, JSON.stringify(order));
+
+    const r = await triggerPptxFactory(env, {
+      mode: "produce",
+      topic: order.topic,
+      lang: order.language,
+      pages: String(order.pages || 10),
+      style: order.style || "",
+      outline: order.outline || "",
+      client: order.email || order.client_handle,
+      paid: "true",
+      order_id: orderId,
+    });
+
+    if (r.ok) {
+      await sendTelegram(
+        env.TELEGRAM_TOKEN,
+        chatId,
+        `✅ تم تأكيد الدفع للطلب \`${orderId}\` (${order.price_da} دج) وانطلق المصنع الخاص على GitHub Actions.\nسيُرفع الملف إلى Google Drive ويُرسل تلقائياً إلى: ${order.email || order.client_handle}`
+      );
+    } else {
+      order.status = "paid_dispatch_failed";
+      await env.MEMORY.put(key, JSON.stringify(order));
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, `❌ تم تأكيد الدفع لكن فشل تشغيل المصنع: ${r.error}`);
+    }
+    return;
+  }
+
+  if (data.startsWith("pay_no:")) {
+    const orderId = data.slice("pay_no:".length).trim().toUpperCase();
+    const key = `tiktok_order:${orderId}`;
+    const order = await env.MEMORY.get(key, { type: "json" });
+    if (order) {
+      order.status = "rejected";
+      order.rejected_at = new Date().toISOString();
+      await env.MEMORY.put(key, JSON.stringify(order));
+    }
+    await sendTelegram(env.TELEGRAM_TOKEN, chatId, `❌ تم رفض الطلب \`${orderId}\` ولم يتم تشغيل المصنع.`);
+  }
+}
+
+async function transcribeTelegramVoice(token, fileId, groqApiKey) {
+  if (!groqApiKey) return "";
+  const metaRes = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`);
+  const meta = await metaRes.json();
+  const filePath = meta?.result?.file_path;
+  if (!meta?.ok || !filePath) return "";
+  const audioRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
+  if (!audioRes.ok) return "";
+  const audioBuf = await audioRes.arrayBuffer();
+  const form = new FormData();
+  form.append("file", new Blob([audioBuf], { type: "audio/ogg" }), "voice.ogg");
+  form.append("model", "whisper-large-v3-turbo");
+  const trRes = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${groqApiKey}` },
+    body: form,
+  });
+  if (!trRes.ok) return "";
+  const trData = await trRes.json();
+  return String(trData?.text || "").trim();
+}
+
+async function planTikTokOrder(payload, env) {
+  const topic = String(payload.topic || payload.project || "").trim() || "عرض تقديمي احترافي";
+  const lang = String(payload.lang || "Arabic").trim();
+  const pagesHint = Number(payload.pages_hint || payload.pages || 0);
+  let searchSummary = "";
+  if (env.TAVILY_API_KEY) {
+    try {
+      const tav = await callTavily(env.TAVILY_API_KEY, `${topic} presentation outline key points 2026`);
+      searchSummary = String(tav?.answer || "").slice(0, 600);
+    } catch {}
+  }
+  let plan = {
+    recommended_pages: pagesHint > 0 ? Math.min(30, Math.max(4, pagesHint)) : 10,
+    language: lang,
+    outline: [
+      { slide: 1, title: "المقدمة والأهداف", focus: "تعريف الموضوع وأهميته" },
+      { slide: 2, title: "التحليل والبيانات", focus: "أرقام ومؤشرات أساسية" },
+      { slide: 3, title: "الحلول والتطبيق", focus: "خطوات عملية ومقارنة" },
+      { slide: 4, title: "الخلاصة والتوصيات", focus: "نتائج واضحة ومراجع" },
+    ],
+    verification_note: "خطة أولية جاهزة للمراجعة.",
+  };
+  if (env.GEMINI_API_KEY) {
+    try {
+      const ai = await postGeminiWithFallback(env.GEMINI_API_KEY, {
+        contents: [{
+          role: "user",
+          parts: [{
+            text: `أنت مخطط عروض تقديمية. حلّل طلب العميل التالي وأرجع JSON فقط:
+الموضوع: ${topic} | اللغة: ${lang} | ملاحظات: ${String(payload.notes || "").slice(0, 300)} | الشرائح: ${pagesHint || "غير محدد"} | ملخص: ${searchSummary}
+{"recommended_pages": 10, "language": "Arabic", "outline": [{"slide": 1, "title": "...", "focus": "..."}], "verification_note": "..."}`,
+          }],
+        }],
+        generationConfig: { responseMimeType: "application/json" },
+      });
+      const raw = ai?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const rec = Number(parsed.recommended_pages) || plan.recommended_pages;
+        plan = {
+          recommended_pages: pagesHint > 0 ? Math.min(30, Math.max(4, pagesHint)) : Math.min(30, Math.max(4, rec)),
+          language: String(parsed.language || lang || "Arabic"),
+          outline: Array.isArray(parsed.outline) && parsed.outline.length ? parsed.outline.slice(0, 12) : plan.outline,
+          verification_note: String(parsed.verification_note || "تم التحقق من الخطة."),
+        };
+      }
+    } catch {}
+  }
+  return { topic, ...plan };
+}
+
+async function handleTikTokOrderIntake(payload, env, ctx) {
+  const clientName = String(payload.client_handle || payload.client || payload.client_id || "TikTok Client").trim();
+  const orderId = `TTK-${Date.now().toString(36).toUpperCase()}`;
+  const planned = await planTikTokOrder(payload, env);
+  const priceDa = calculatePriceDa(planned.recommended_pages);
+  const clientQuoteMessage =
+    `مرحباً ${clientName}، تم إعداد خطة عرضك حول "${planned.topic}" (${planned.recommended_pages} شريحة).\n` +
+    `السعر الإجمالي: ${priceDa} دج.\nللدفع عبر BaridiMob، حوّل المبلغ إلى RIP:\n${BARIDIMOB_RIP}\nثم أرسل لقطة الدفع هنا وسنبدأ التنفيذ فور تأكيد الإدارة.`;
+
+  const orderRecord = {
+    order_id: orderId,
+    source: "tiktok_dm",
+    client_handle: clientName,
+    topic: planned.topic,
+    language: planned.language,
+    pages: planned.recommended_pages,
+    price_da: priceDa,
+    rip: BARIDIMOB_RIP,
+    outline: planned.outline,
+    verification_note: planned.verification_note,
+    status: "awaiting_payment",
+    created_at: new Date().toISOString(),
+    client_quote_message: clientQuoteMessage,
+  };
+
+  await env.MEMORY.put(`tiktok_order:${orderId}`, JSON.stringify(orderRecord));
+  await env.MEMORY.put("last_tiktok_order_id", orderId);
+
+  const allowedChatId = String(env.ALLOWED_CHAT_ID || "").trim();
+  if (allowedChatId && env.TELEGRAM_TOKEN) {
+    const outlineText = planned.outline.slice(0, 6).map((item) => `• شريحة ${item.slide}: ${item.title}`).join("\n");
+    const tgText =
+      `🧾 *طلب عميل جديد من TikTok* (\`${orderId}\`)\n` +
+      `• العميل: ${clientName}\n• الموضوع: ${planned.topic}\n• اللغة: ${planned.language} | الشرائح: ${planned.recommended_pages}\n• التسعير: *${priceDa} دج*\n• الحالة: بانتظار تأكيد الدفع ⏳\n\n*الخطة الأولية:*\n${outlineText}\n\nلتأكيد الدفع وبدء التنفيذ أرسل:\n\`/pay ${orderId}\``;
+    const sendPromise = sendTelegram(env.TELEGRAM_TOKEN, allowedChatId, tgText).catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(sendPromise);
+    else await sendPromise;
+  }
+
+  return { ok: true, order_id: orderId, status: "awaiting_payment", pages: planned.recommended_pages, price_da: priceDa, rip: BARIDIMOB_RIP, outline: planned.outline, client_message: clientQuoteMessage };
+}
+
+async function handleOrderDelivery(payload, env, ctx) {
+  const orderId = String(payload.order_id || (await env.MEMORY.get("last_tiktok_order_id")) || "").trim().toUpperCase();
+  const driveUrl = String(payload.drive_url || payload.url || "").trim();
+  if (!orderId || !isValidHttpsUrl(driveUrl)) {
+    return { ok: false, error: "order_id و drive_url صالح مطلوبان." };
+  }
+  const key = `tiktok_order:${orderId}`;
+  const order = await env.MEMORY.get(key, { type: "json" });
+  if (!order) {
+    return { ok: false, error: `الطلب ${orderId} غير موجود.` };
+  }
+  order.status = "delivered";
+  order.drive_url = driveUrl;
+  order.delivered_at = new Date().toISOString();
+  await env.MEMORY.put(key, JSON.stringify(order));
+
+  const tasks = [];
+  let emailed = false;
+
+  if (order.email && env.GOOGLE_SCRIPT_URL && getGoogleSecret(env)) {
+    const uiLang = String(order.ui_lang || "ar").toLowerCase();
+    let subject = `عرضك جاهز للتحميل (${orderId}) — ProSlides DZ`;
+    let body =
+      `مرحباً،\n\n` +
+      `تم إنجاز عرض PowerPoint الخاص بك حول "${order.topic}" (${order.pages} شريحة) بنجاح!\n\n` +
+      `رابط التحميل من Google Drive:\n${driveUrl}\n\n` +
+      `شكراً لثقتك بنا — ProSlides DZ`;
+
+    if (uiLang === "fr") {
+      subject = `Votre présentation est prête (${orderId}) — ProSlides DZ`;
+      body = `Bonjour,\n\nVotre présentation PowerPoint "${order.topic}" (${order.pages} slides) est prête !\n\nLien Google Drive :\n${driveUrl}\n\nMerci pour votre confiance — ProSlides DZ`;
+    } else if (uiLang === "en") {
+      subject = `Your Presentation Is Ready (${orderId}) — ProSlides DZ`;
+      body = `Hello,\n\nYour custom PowerPoint deck "${order.topic}" (${order.pages} slides) is ready!\n\nGoogle Drive Download Link:\n${driveUrl}\n\nThank you — ProSlides DZ`;
+    }
+
+    emailed = true;
+    tasks.push(callGoogleScript(env.GOOGLE_SCRIPT_URL, "send_email", { to: order.email, subject, body }, env).catch(() => {}));
+  }
+
+  const allowedChatId = String(env.ALLOWED_CHAT_ID || "").trim();
+  if (allowedChatId && env.TELEGRAM_TOKEN) {
+    tasks.push(
+      sendTelegram(
+        env.TELEGRAM_TOKEN,
+        allowedChatId,
+        `📦 *تم تسليم الطلب* (\`${orderId}\`) ✅\n• العميل: ${order.email || order.client_handle}\n• إرسال Gmail تلقائي: ${emailed ? "نعم ✅" : "لا يوجد إيميل"}\n• الرابط: ${driveUrl}`
+      ).catch(() => {})
+    );
+  }
+
+  if (ctx?.waitUntil) ctx.waitUntil(Promise.all(tasks));
+  else await Promise.all(tasks);
+
+  return { ok: true, order_id: orderId, status: "delivered", emailed, drive_url: driveUrl };
+}
+
+async function handlePhoneReport(buffer, headerMime, chatId, env) {
+  try {
+    const bytes = new Uint8Array(buffer);
+    const detectedMime = detectImageMime(bytes, headerMime);
+    if (detectedMime) {
+      const base64 = arrayBufferToBase64(buffer);
+      const pendingPrompt = await env.MEMORY.get("phone_pending_prompt");
+      if (pendingPrompt) await env.MEMORY.delete("phone_pending_prompt");
+      const prompt = pendingPrompt || "هذه لقطة شاشة وصلت للتو من هاتف المستخدم (Poco F7). صِف ما يظهر فيها بدقة واختصار.";
+      await sendTelegramPhoto(env.TELEGRAM_TOKEN, chatId, base64, detectedMime, "📱 لقطة شاشة الهاتف (Poco F7)").catch(() => {});
+      const analysis = await analyzeImageWithGemini(env.GEMINI_API_KEY, base64, detectedMime, prompt);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, `📱 *تحليل شاشة الهاتف:*\n${analysis}`);
+      return;
+    }
+    const rawText = new TextDecoder("utf-8").decode(bytes).trim();
+    let displayText = rawText;
+    try {
+      const parsed = JSON.parse(rawText);
+      displayText = parsed.output || parsed.message || JSON.stringify(parsed, null, 2);
+    } catch {}
+    await sendTelegram(env.TELEGRAM_TOKEN, chatId, `📱 *تقرير من الهاتف (Poco F7):*\n${displayText.slice(0, 3500)}`);
+  } catch (error) {
+    await sendTelegram(env.TELEGRAM_TOKEN, chatId, `حدث خطأ أثناء معالجة تقرير الهاتف: ${error.message}`);
+  }
+}
+
+async function handlePhoneFile(buffer, headerMime, queryName, chatId, env) {
+  try {
+    let fileName = queryName || (await env.MEMORY.get("phone_pending_file")) || "file_from_phone";
+    await env.MEMORY.delete("phone_pending_file").catch(() => {});
+    const ok = await sendTelegramDocument(env.TELEGRAM_TOKEN, chatId, buffer, headerMime || "application/octet-stream", fileName, `📁 ملف من الهاتف (Poco F7): ${fileName}`);
+    if (!ok) await sendTelegram(env.TELEGRAM_TOKEN, chatId, `❌ تعذر إرسال الملف (${fileName}) عبر تيليغرام.`);
+  } catch (error) {
+    await sendTelegram(env.TELEGRAM_TOKEN, chatId, `حدث خطأ أثناء إرسال ملف الهاتف: ${error.message}`);
+  }
+}
+
+async function handleMessage(message, env) {
+  const chatId = message.chat.id;
+  const allowedChatId = String(env.ALLOWED_CHAT_ID || "").trim();
+  if (allowedChatId && String(chatId) !== allowedChatId) return;
+
+  const memoryKey = `chat_${chatId}`;
+  try {
+    if (message.photo && message.photo.length > 0) {
+      const bestPhoto = message.photo[message.photo.length - 1];
+      const { base64, mimeType } = await downloadTelegramFile(env.TELEGRAM_TOKEN, bestPhoto.file_id);
+      const caption = (message.caption || "").trim();
+      const prompt = caption || "حلّل هذه الصورة أو لقطة الشاشة واشرح ما يظهر فيها بوضوح واختصار.";
+      const analysis = await analyzeImageWithGemini(env.GEMINI_API_KEY, base64, mimeType, prompt);
+      const saved = await env.MEMORY.get(memoryKey, { type: "json" });
+      const history = Array.isArray(saved) ? saved : [];
+      history.push({ role: "user", parts: [{ text: caption ? `[أرسل صورة]: ${caption}` : "[أرسل لقطة شاشة]" }] });
+      history.push({ role: "model", parts: [{ text: analysis }] });
+      await env.MEMORY.put(memoryKey, JSON.stringify(history.slice(-20)));
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, analysis);
+      return;
+    }
+
+    let userText = (message.text || "").trim();
+    if (!userText && message.voice?.file_id) {
+      userText = await transcribeTelegramVoice(env.TELEGRAM_TOKEN, message.voice.file_id, env.GROQ_API_KEY);
+      if (!userText) {
+        await sendTelegram(env.TELEGRAM_TOKEN, chatId, "لم أتمكن من تفريغ الرسالة الصوتية، أعد المحاولة أو أرسل نصاً.");
+        return;
+      }
+    }
+    if (!userText) return;
+
+    if (userText === "/myid") {
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, `معرّف حسابك (\`ALLOWED_CHAT_ID\`):\n\`${chatId}\``);
+      return;
+    }
+    if (userText === "/clear") {
+      await env.MEMORY.delete(memoryKey);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, "تم مسح ذاكرة المحادثة بنجاح.");
+      return;
+    }
+    if (userText.startsWith("/pay")) {
+      let orderId = userText.replace(/^\/pay\s*/i, "").trim().toUpperCase();
+      if (!orderId) orderId = String((await env.MEMORY.get("last_tiktok_order_id")) || "").trim();
+      if (!orderId) {
+        await sendTelegram(env.TELEGRAM_TOKEN, chatId, "أرسل رقم الطلب بعد الأمر، مثال:\n`/pay WEB-XXXX`");
+        return;
+      }
+      const key = `tiktok_order:${orderId}`;
+      const order = await env.MEMORY.get(key, { type: "json" });
+      if (!order) {
+        await sendTelegram(env.TELEGRAM_TOKEN, chatId, `❌ لم يتم العثور على الطلب \`${orderId}\`.`);
+        return;
+      }
+      order.status = "paid_processing";
+      order.paid_at = new Date().toISOString();
+      await env.MEMORY.put(key, JSON.stringify(order));
+
+      const r = await triggerPptxFactory(env, {
+        mode: "produce",
+        topic: order.topic,
+        lang: order.language,
+        pages: String(order.pages || 10),
+        style: order.style || "",
+        outline: typeof order.outline === "string" ? order.outline : "",
+        client: order.email || order.client_handle,
+        paid: "true",
+        order_id: orderId,
+      });
+      if (r.ok) {
+        await sendTelegram(env.TELEGRAM_TOKEN, chatId, `✅ تم تأكيد دفع الطلب \`${orderId}\` (${order.price_da} دج) وبدء التنفيذ على GitHub Actions.`);
+      } else {
+        order.status = "paid_dispatch_failed";
+        await env.MEMORY.put(key, JSON.stringify(order));
+        await sendTelegram(env.TELEGRAM_TOKEN, chatId, `❌ تم تأكيد الدفع لكن فشل تشغيل المصنع: ${r.error}`);
+      }
+      return;
+    }
+
+    if (userText === "/status") {
+      const statusData = await getGitHubStatus(env);
+      if (!statusData.ok) {
+        await sendTelegram(env.TELEGRAM_TOKEN, chatId, `❌ تعذر جلب حالة GitHub: ${statusData.error}`);
+        return;
+      }
+      const ts = statusData.team_state;
+      const progressText = ts ? (Array.isArray(ts.tasks) && ts.tasks.length > 0 ? `${ts.current_index || 0}/${ts.tasks.length}` : `${ts.current_index || 0} خطوة`) : "0";
+      const teamLine = ts
+        ? `🤖 الفريق المستقل:\n- المشروع: ${ts.project_slug || "-"}\n- الحالة: ${ts.status || "-"}\n- التقدم: ${progressText}\n- آخر تحديث: ${ts.updated_at || "-"}`
+        : "🤖 الفريق المستقل: لا يوجد ملف team_state.json حالياً.";
+      const runsLines = (statusData.latest_runs || [])
+        .map((r) => `- #${r.run_number} | ${r.name} | ${r.status}${r.conclusion ? ` (${r.conclusion})` : ""}\n  ${r.url}`)
+        .join("\n");
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, `${teamLine}\n\n⚙️ آخر تشغيلات GitHub Actions:\n${runsLines || "لا توجد تشغيلات."}`);
+      return;
+    }
+
+    if (userText.startsWith("/pptx")) {
+      const raw = userText.replace(/^\/pptx\s*/i, "").trim();
+      const args = raw.toLowerCase() === "report" ? { mode: "report" } : { mode: "produce", topic: raw, pages: "10" };
+      const r = await triggerPptxFactory(env, args);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, r.ok ? "🎬 تم إطلاق مصنع PPTX/TikTok على GitHub Actions." : `❌ ${r.error}`);
+      return;
+    }
+
+    if (userText.startsWith("/team")) {
+      const rest = userText.replace(/^\/team\s*/i, "").trim();
+      if (!rest) {
+        await sendTelegram(env.TELEGRAM_TOKEN, chatId, "استخدام الأمر:\n`/team start <الهدف>`\n`/team resume`\n`/team approve <ردك>`\n`/team status`");
+        return;
+      }
+      let args = { action: "start", goal: rest };
+      if (/^resume$/i.test(rest)) args = { action: "resume" };
+      else if (/^status$/i.test(rest)) args = { action: "status" };
+      else if (/^approve\b/i.test(rest)) args = { action: "approve", user_reply: rest.replace(/^approve\s*/i, "").trim() || "موافق" };
+      else if (/^start\s+/i.test(rest)) args = { action: "start", goal: rest.replace(/^start\s+/i, "").trim() };
+      const res = await triggerAutonomousTeam(env, args, chatId);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, res.ok ? `🧭 تم إطلاق الفريق المستقل (${res.action}) على GitHub Actions بنجاح.` : `❌ تعذر إطلاق الفريق المستقل: ${res.error}`);
+      return;
+    }
+
+    if (userText.startsWith("/setpc")) {
+      const u = userText.replace(/^\/setpc\s*/i, "").trim().replace(/\/$/, "");
+      if (!isValidHttpsUrl(u)) { await sendTelegram(env.TELEGRAM_TOKEN, chatId, "أرسل رابطاً يبدأ بـ https://"); return; }
+      await env.MEMORY.put("pc_tunnel_url", u);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, `✅ تم حفظ رابط الحاسوب بنجاح:\n${u}`);
+      return;
+    }
+    if (userText.startsWith("/setphone")) {
+      const u = userText.replace(/^\/setphone\s*/i, "").trim();
+      if (!isValidHttpsUrl(u)) { await sendTelegram(env.TELEGRAM_TOKEN, chatId, "أرسل رابط MacroDroid Webhook يبدأ بـ https://"); return; }
+      await env.MEMORY.put("phone_webhook_url", u);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, `✅ تم حفظ رابط الهاتف (Poco F7) بنجاح:\n${u}`);
+      return;
+    }
+    if (userText.startsWith("/open")) {
+      const app = userText.replace(/^\/open\s*/i, "").trim().toLowerCase();
+      const res = await triggerPhoneWebhook({ cmd: "open", app }, env);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, res.message);
+      return;
+    }
+    if (userText.startsWith("/url")) {
+      const link = userText.replace(/^\/url\s*/i, "").trim();
+      const res = await triggerPhoneWebhook({ cmd: "url", link }, env);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, res.message);
+      return;
+    }
+    if (userText.startsWith("/file")) {
+      const name = userText.replace(/^\/file\s*/i, "").trim();
+      const res = await triggerPhoneWebhook({ cmd: "file", name }, env);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, res.message);
+      return;
+    }
+    if (userText === "/pcstatus") {
+      const status = await pingLocalPC(env);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, status.message);
+      return;
+    }
+    if (userText.startsWith("/screen")) {
+      const question = userText.replace(/^\/screen\s*/i, "").trim();
+      const res = await captureAndAnalyzePcScreen(env, chatId, question);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, res.ok ? `🖥️ *تحليل شاشة الحاسوب:*\n${res.analysis}` : `❌ ${res.output}`);
+      return;
+    }
+    if (userText.startsWith("/pc")) {
+      const userRequest = userText.replace(/^\/pc\s*/i, "").trim();
+      const tunnelUrl = await getPcTunnelUrl(env);
+      if (!tunnelUrl) { await sendTelegram(env.TELEGRAM_TOKEN, chatId, "❌ لم يتم تعيين رابط الحاسوب بعد."); return; }
+      const plan = await translateToPCAction(env.GEMINI_API_KEY, userRequest);
+      if (plan.error) { await sendTelegram(env.TELEGRAM_TOKEN, chatId, `❌ ${plan.error}`); return; }
+      const pcReply = await callLocalPC(tunnelUrl, plan, env);
+      const label = plan.type === "browser" ? `🌐 المتصفح (${plan.url})` : `💻 الأمر: ${plan.command}`;
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, `${label}\n\n\`\`\`\n${pcReply}\n\`\`\``);
+      return;
+    }
+    if (userText.startsWith("/groq")) {
+      const prompt = userText.replace(/^\/groq\s*/i, "").trim();
+      const groqReply = await callGroq(env.GROQ_API_KEY, prompt);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, `⚡ *Groq:*\n${groqReply}`);
+      return;
+    }
+    if (userText.startsWith("/council") || userText.startsWith("/build")) {
+      const isCouncil = userText.startsWith("/council");
+      let prompt = userText.replace(/^\/(council|build)\s*/i, "").trim();
+      let mode = isCouncil ? "council" : "council";
+      if (!isCouncil && /^fast\s+/i.test(prompt)) {
+        mode = "fast";
+        prompt = prompt.replace(/^fast\s+/i, "").trim();
+      }
+      const ghRes = await triggerGitHubAgents(env.GITHUB_TOKEN, prompt, chatId, mode);
+      await sendTelegram(env.TELEGRAM_TOKEN, chatId, ghRes.ok ? `⚙️ تم إطلاق (${mode}) على GitHub Actions...` : `❌ تعذّر التشغيل (${ghRes.status})`);
+      return;
+    }
+
+    const saved = await env.MEMORY.get(memoryKey, { type: "json" });
+    const history = Array.isArray(saved) ? saved : [];
+    history.push({ role: "user", parts: [{ text: userText }] });
+    const tempContents = [...history];
+    let skipSavingHistory = false;
+    let geminiData = null;
+
+    for (let step = 0; step < 5; step++) {
+      geminiData = await callGemini(env.GEMINI_API_KEY, tempContents);
+      const candidate = geminiData?.candidates?.[0]?.content;
+      const functionCallParts = candidate?.parts?.filter((p) => p.functionCall) || [];
+      if (functionCallParts.length === 0) break;
+      const responseParts = [];
+      for (const part of functionCallParts) {
+        const { name, args } = part.functionCall;
+        if (name === "clear_memory") skipSavingHistory = true;
+        const toolResult = await executeTool(name, args || {}, env, chatId);
+        responseParts.push({ functionResponse: { name, response: { result: toolResult } } });
+      }
+      tempContents.push({ role: "model", parts: candidate.parts });
+      tempContents.push({ role: "user", parts: responseParts });
+    }
+
+    const finalParts = geminiData?.candidates?.[0]?.content?.parts || [];
+    const modelText = finalParts.filter((p) => p.text).map((p) => p.text).join("\n").trim();
+    const replyText = modelText || (geminiData?.error?.message ? `خطأ من Gemini: ${geminiData.error.message}` : "تم تنفيذ الخطوات المطلوبة.");
+    if (modelText && !skipSavingHistory) {
+      history.push({ role: "model", parts: [{ text: modelText }] });
+      await env.MEMORY.put(memoryKey, JSON.stringify(history.slice(-20)));
+    }
+    await sendTelegram(env.TELEGRAM_TOKEN, chatId, replyText);
+  } catch (error) {
+    await sendTelegram(env.TELEGRAM_TOKEN, chatId, `حدث خطأ تقني: ${error.message}`);
+  }
+}
+
+async function triggerPhoneWebhook(params, env) {
+  const baseWebhook = (await env.MEMORY.get("phone_webhook_url")) || env.PHONE_WEBHOOK_URL || "";
+  if (!baseWebhook || !isValidHttpsUrl(baseWebhook)) return { ok: false, message: "لم يتم ربط رابط MacroDroid Webhook بعد." };
+  const cmd = String(params.cmd || "screen").trim().toLowerCase();
+  if (cmd === "screen" && params.question) await env.MEMORY.put("phone_pending_prompt", String(params.question).trim(), { expirationTtl: 120 });
+  if (cmd === "file" && params.name) await env.MEMORY.put("phone_pending_file", String(params.name).trim(), { expirationTtl: 120 });
+  const hookUrl = new URL(baseWebhook);
+  hookUrl.searchParams.set("cmd", cmd);
+  if (cmd === "open" && params.app) hookUrl.searchParams.set("app", String(params.app).trim().toLowerCase());
+  if (cmd === "url" && params.link) hookUrl.searchParams.set("link", String(params.link).trim());
+  if (cmd === "file" && params.name) hookUrl.searchParams.set("name", String(params.name).trim());
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(hookUrl.toString(), { method: "GET", signal: controller.signal });
+    if (!res.ok) return { ok: false, message: `رفض Webhook الطلب (كود ${res.status}).` };
+    return { ok: true, message: `تم إرسال الأمر (${cmd}) إلى هاتف Poco F7 بنجاح.` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function captureAndAnalyzePcScreen(env, chatId, question) {
+  const tunnelUrl = await getPcTunnelUrl(env);
+  if (!tunnelUrl) return { ok: false, output: "لا يوجد رابط حاسوب مسجل بعد." };
+  const data = await callLocalPCFull(tunnelUrl, { type: "screenshot" }, env);
+  if (!data.ok || !data.image_base64) return { ok: false, output: data.output || "تعذر التقاط شاشة الحاسوب." };
+  await sendTelegramPhoto(env.TELEGRAM_TOKEN, chatId, data.image_base64, data.mime_type || "image/jpeg", "🖥️ لقطة شاشة الحاسوب").catch(() => {});
+  const analysis = await analyzeImageWithGemini(env.GEMINI_API_KEY, data.image_base64, data.mime_type || "image/jpeg", question || "صِف ما يظهر على شاشة الحاسوب بدقة واختصار.");
+  return { ok: true, analysis };
+}
+
+async function executeTool(name, args, env, chatId) {
+  try {
+    switch (name) {
+      case "web_search": return await callTavily(env.TAVILY_API_KEY, args.query || "");
+      case "search_drive":
+      case "search_gmail":
+      case "send_email":
+      case "get_calendar_events":
+      case "add_calendar_event":
+        return await callGoogleScript(env.GOOGLE_SCRIPT_URL, name, args, env);
+      case "check_pc_status": return await pingLocalPC(env);
+      case "see_pc_screen": return await captureAndAnalyzePcScreen(env, chatId, args.question || "");
+      case "run_pc_shell": {
+        const tunnelUrl = await getPcTunnelUrl(env);
+        if (!tunnelUrl) return { ok: false, output: "لا يوجد رابط حاسوب مسجل بعد." };
+        return { ok: true, command: args.command || "", output: await callLocalPC(tunnelUrl, { type: "shell", command: args.command || "" }, env) };
+      }
+      case "run_pc_browser": {
+        const tunnelUrl = await getPcTunnelUrl(env);
+        if (!tunnelUrl) return { ok: false, output: "لا يوجد رابط حاسوب مسجل بعد." };
+        return { ok: true, url: args.url || "", output: await callLocalPC(tunnelUrl, { type: "browser", url: args.url || "", action: args.action === "open" ? "open" : "read" }, env) };
+      }
+      case "set_pc_url": {
+        const u = String(args.url || "").trim().replace(/\/$/, "");
+        if (!isValidHttpsUrl(u)) return { ok: false, message: "الرابط يجب أن يبدأ بـ https://" };
+        await env.MEMORY.put("pc_tunnel_url", u);
+        return { ok: true, message: `تم حفظ رابط الحاسوب: ${u}` };
+      }
+      case "set_phone_webhook": {
+        const u = String(args.url || "").trim();
+        if (!isValidHttpsUrl(u)) return { ok: false, message: "الرابط يجب أن يبدأ بـ https://" };
+        await env.MEMORY.put("phone_webhook_url", u);
+        return { ok: true, message: `تم حفظ رابط الهاتف: ${u}` };
+      }
+      case "trigger_phone_action": return await triggerPhoneWebhook({ cmd: args.cmd || "screen", app: args.app || "", link: args.link || "", name: args.name || "", question: args.question || "" }, env);
+      case "build_app": {
+        const ghRes = await triggerGitHubAgents(env.GITHUB_TOKEN, String(args.prompt || "").trim(), chatId, args.mode || "council");
+        return ghRes.ok ? { ok: true, message: "تم الإطلاق بنجاح." } : { ok: false, status: ghRes.status, error: await ghRes.text() };
+      }
+      case "produce_pptx_tiktok": return await triggerPptxFactory(env, args || {});
+      case "create_test_tiktok_order": return await handleTikTokOrderIntake(args || {}, env, null);
+      case "get_tiktok_order": {
+        const id = String(args.order_id || (await env.MEMORY.get("last_tiktok_order_id")) || "").trim().toUpperCase();
+        if (!id) return { ok: false, error: "لا يوجد طلب مسجل." };
+        const order = await env.MEMORY.get(`tiktok_order:${id}`, { type: "json" });
+        return order ? { ok: true, order } : { ok: false, error: `الطلب ${id} غير موجود.` };
+      }
+      case "confirm_tiktok_order_payment": {
+        const id = String(args.order_id || (await env.MEMORY.get("last_tiktok_order_id")) || "").trim().toUpperCase();
+        if (!id) return { ok: false, error: "لا يوجد طلب لتأكيد دفعه." };
+        const key = `tiktok_order:${id}`;
+        const order = await env.MEMORY.get(key, { type: "json" });
+        if (!order) return { ok: false, error: `الطلب ${id} غير موجود.` };
+        order.status = "paid_processing";
+        order.paid_at = new Date().toISOString();
+        await env.MEMORY.put(key, JSON.stringify(order));
+        const r = await triggerPptxFactory(env, {
+          mode: "produce",
+          topic: order.topic,
+          lang: order.language,
+          pages: String(order.pages || 10),
+          style: order.style || "",
+          outline: typeof order.outline === "string" ? order.outline : "",
+          client: order.email || order.client_handle,
+          paid: "true",
+          order_id: id,
+        });
+        return r.ok ? { ok: true, order_id: id, status: "paid_processing" } : { ok: false, order_id: id, error: r.error };
+      }
+      case "deliver_tiktok_order": return await handleOrderDelivery(args || {}, env, null);
+      case "run_autonomous_team": return await triggerAutonomousTeam(env, args || {}, chatId);
+      case "get_github_status": return await getGitHubStatus(env);
+      case "read_project_file": return await readProjectFile(env, args.path || "");
+      case "ask_groq": return await callGroq(env.GROQ_API_KEY, args.prompt || "");
+      case "clear_memory": await env.MEMORY.delete(`chat_${chatId}`); return { ok: true, message: "تم مسح ذاكرة المحادثة." };
+      default: return { error: `أداة غير معروفة: ${name}` };
+    }
+  } catch (error) {
+    return { error: error.message };
+  }
+}
+
+async function getPcTunnelUrl(env) {
+  return (await env.MEMORY.get("pc_tunnel_url")) || env.PC_TUNNEL_URL || "";
+}
+
+async function pingLocalPC(env) {
+  const pcSecret = getPcSecret(env);
+  if (!pcSecret) return { online: false, message: "⚠️ متغير PC_SECRET غير مضبوط." };
+  const tunnelUrl = await getPcTunnelUrl(env);
+  if (!tunnelUrl) return { online: false, message: "🔴 الحاسوب غير متصل." };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(tunnelUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ secret: pcSecret, type: "ping" }), signal: controller.signal });
+    if (res.ok) return { online: true, message: "🟢 حاسوبك مشتعل ومتصل الآن وجاهز للأوامر!" };
+    return { online: false, message: `🔴 تعذر الوصول للحاسوب — HTTP ${res.status}` };
+  } catch (err) {
+    return { online: false, message: `🔴 فشل الاتصال — ${err.message}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function translateToPCAction(apiKey, userRequest) {
+  const data = await postGeminiWithFallback(apiKey, {
+    systemInstruction: { parts: [{ text: 'حوّل طلب المستخدم إلى JSON فقط: {"type":"shell","command":"..."} أو {"type":"browser","url":"https://...","action":"read"}.' }] },
+    contents: [{ role: "user", parts: [{ text: userRequest }] }],
+    generationConfig: { responseMimeType: "application/json" },
+  });
+  try { return JSON.parse(data?.candidates?.[0]?.content?.parts?.[0]?.text); } catch { return { error: "تعذر فهم الأمر المطلوب." }; }
+}
+
+async function callLocalPCFull(tunnelUrl, payload, env) {
+  const pcSecret = getPcSecret(env);
+  if (!pcSecret) return { ok: false, output: "متغير PC_SECRET غير مضبوط." };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 35000);
+  try {
+    const res = await fetch(tunnelUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ secret: pcSecret, ...payload }), signal: controller.signal });
+    if (!res.ok) return { ok: false, output: `تعذر الاتصال بالحاسوب (كود ${res.status}).` };
+    const data = await res.json();
+    return { ok: true, output: data.output || "تم التنفيذ.", image_base64: data.image_base64 || null, mime_type: data.mime_type || "image/jpeg" };
+  } catch (error) {
+    return { ok: false, output: `تعذر الاتصال بالحاسوب: ${error.message}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callLocalPC(tunnelUrl, payload, env) {
+  return (await callLocalPCFull(tunnelUrl, payload, env)).output;
+}
+
+async function callGroq(apiKey, prompt) {
+  const modelsRes = await fetch("https://api.groq.com/openai/v1/models", { headers: { Authorization: `Bearer ${apiKey}` } });
+  const modelsData = await modelsRes.json();
+  const chatModels = (modelsData?.data || []).map((m) => m.id).filter((id) => !/whisper|tts|guard|embed|moderation/i.test(id));
+  const selectedModel = chatModels.find((id) => /llama-4|llama-3\.3|qwen|deepseek/i.test(id)) || chatModels[0];
+  if (!selectedModel) return "لم يتم العثور على نماذج محادثة متاحة في Groq.";
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({ model: selectedModel, messages: [{ role: "system", content: "أنت مساعد ذكي وسريع لهيثم." }, { role: "user", content: prompt }] }),
+  });
+  const data = await res.json();
+  return data?.choices?.[0]?.message?.content ? `(${selectedModel})\n\n${data.choices[0].message.content}` : `خطأ من Groq: ${data?.error?.message || ""}`;
+}
+
+async function triggerGitHubAgents(token, prompt, chatId, mode = "council") {
+  const cleanMode = String(mode || "council").trim().toLowerCase() === "fast" ? "fast" : "council";
+  return fetch(`https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/build.yml/dispatches`, {
+    method: "POST",
+    headers: ghHeaders(token),
+    body: JSON.stringify({ ref: "main", inputs: { prompt, mode: cleanMode, chat_id: String(chatId) } }),
+  });
+}
+
+async function triggerPptxFactory(env, args) {
+  if (!env.GITHUB_TOKEN) return { ok: false, error: "متغير GITHUB_TOKEN غير مضبوط في Cloudflare." };
+  const wfFile = String(env.PPTX_WORKFLOW_FILE || "tiktok_pptx_factory.yml").trim();
+  const inputs = {
+    mode: String(args.mode || "produce"),
+    topic: String(args.topic || ""),
+    lang: String(args.lang || ""),
+    pages: String(args.pages || "10"),
+    style: String(args.style || ""),
+    outline: String(args.outline || ""),
+    client: String(args.client || ""),
+    paid: String(args.paid || "false"),
+    order_id: String(args.order_id || ""),
+  };
+  if (args.template) inputs.template = String(args.template);
+  const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${wfFile}/dispatches`, {
+    method: "POST",
+    headers: ghHeaders(env.GITHUB_TOKEN),
+    body: JSON.stringify({ ref: "main", inputs }),
+  });
+  if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}: ${(await res.text()).slice(0, 250)}` };
+  return { ok: true, workflow: wfFile, mode: inputs.mode };
+}
+
+async function triggerAutonomousTeam(env, args, chatId) {
+  if (!env.GITHUB_TOKEN) return { ok: false, error: "متغير GITHUB_TOKEN غير مضبوط." };
+  const action = String(args.action || "resume").trim().toLowerCase();
+  const safeAction = new Set(["start", "resume", "approve", "status"]).has(action) ? action : "resume";
+  const inputs = { action: safeAction, goal: String(args.goal || ""), project_slug: String(args.project_slug || ""), user_reply: String(args.user_reply || ""), max_steps: String(args.max_steps || "20"), chat_id: String(chatId || "") };
+  const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/team.yml/dispatches`, {
+    method: "POST",
+    headers: ghHeaders(env.GITHUB_TOKEN),
+    body: JSON.stringify({ ref: "main", inputs }),
+  });
+  if (!res.ok) return { ok: false, status: res.status, error: (await res.text()).slice(0, 400) };
+  return { ok: true, workflow: "team.yml", action: safeAction };
+}
+
+async function getGitHubStatus(env) {
+  if (!env.GITHUB_TOKEN) return { ok: false, error: "متغير GITHUB_TOKEN غير مضبوط." };
+  const headers = ghHeaders(env.GITHUB_TOKEN);
+  const [runsRes, stateRes] = await Promise.all([
+    fetch(`https://api.github.com/repos/${GITHUB_REPO}/actions/runs?per_page=5`, { headers }),
+    fetch(`https://api.github.com/repos/${GITHUB_REPO}/contents/team_state.json`, { headers }),
+  ]);
+  if (!runsRes.ok) return { ok: false, error: `GitHub Runs HTTP ${runsRes.status}` };
+  const runsData = await runsRes.json();
+  const latest_runs = (runsData.workflow_runs || []).map((r) => ({ name: r.name, run_number: r.run_number, status: r.status, conclusion: r.conclusion, updated_at: r.updated_at, url: r.html_url }));
+  let team_state = null;
+  if (stateRes.ok) {
+    const fileData = await stateRes.json();
+    if (fileData.content) {
+      const decoded = decodeBase64Utf8(fileData.content);
+      try { team_state = JSON.parse(decoded); } catch { team_state = { raw: decoded.slice(0, 500) }; }
+    }
+  }
+  return { ok: true, repo: GITHUB_REPO, latest_runs, team_state };
+}
+
+async function readProjectFile(env, relPath) {
+  if (!env.GITHUB_TOKEN) return { ok: false, error: "متغير GITHUB_TOKEN غير مضبوط." };
+  const clean = String(relPath || "").trim().replace(/^\/+/, "").replace(/^projects\/?/, "");
+  if (clean.includes("..")) return { ok: false, error: "مسار ملف غير صالح." };
+  const encodedPath = clean ? clean.split("/").filter(Boolean).map(encodeURIComponent).join("/") : "";
+  const apiUrl = encodedPath ? `https://api.github.com/repos/${GITHUB_REPO}/contents/projects/${encodedPath}` : `https://api.github.com/repos/${GITHUB_REPO}/contents/projects`;
+  const res = await fetch(apiUrl, { headers: ghHeaders(env.GITHUB_TOKEN) });
+  if (!res.ok) return { ok: false, status: res.status, error: "الملف أو المجلد غير موجود." };
+  const data = await res.json();
+  if (Array.isArray(data)) return { ok: true, type: "directory", path: `projects/${clean}`, items: data.map((item) => ({ name: item.name, type: item.type, path: item.path })) };
+  return { ok: true, type: "file", path: data.path, content: (data.content ? decodeBase64Utf8(data.content) : "").slice(0, 3500) };
+}
+
+async function postGeminiWithFallback(apiKey, payload) {
+  const base = "https://generativelanguage.googleapis.com/v1beta";
+  const primaryModel = "models/gemini-3.5-flash-lite";
+  const body = JSON.stringify(payload);
+  const headers = { "Content-Type": "application/json", "x-goog-api-key": apiKey };
+  let lastData = {};
+  const tryModel = async (modelName, retries) => {
+    for (let i = 0; i < retries; i++) {
+      let res, data = {};
+      try {
+        res = await fetch(`${base}/${modelName}:generateContent`, { method: "POST", headers, body });
+        try { data = await res.json(); } catch { data = { error: { message: `HTTP ${res.status}` } }; }
+      } catch (err) {
+        lastData = { error: { message: err.message } };
+        if (i < retries - 1) await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
+      if (res.ok) return { ok: true, data };
+      lastData = data;
+      if (!(res.status === 503 || res.status === 429 || /high demand|overloaded|unavailable/i.test(data?.error?.message || ""))) return { ok: false, fatal: true, data };
+      if (i < retries - 1) await new Promise((r) => setTimeout(r, 1000));
+    }
+    return { ok: false, fatal: false, data: lastData };
+  };
+  const first = await tryModel(primaryModel, 2);
+  if (first.ok || first.fatal) return first.data;
+  try {
+    const listRes = await fetch(`${base}/models`, { headers });
+    if (listRes.ok) {
+      const listData = await listRes.json();
+      const candidates = (listData?.models || [])
+        .filter((m) => m.name && !m.name.startsWith(primaryModel) && Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent") && /flash/i.test(m.name) && !/tts|image|audio|embedding|robotics|computer-use|live/i.test(m.name))
+        .map((m) => m.name)
+        .slice(0, 3);
+      for (const modelName of candidates) {
+        const attempt = await tryModel(modelName, 1);
+        if (attempt.ok) return attempt.data;
+      }
+    }
+  } catch {}
+  return lastData;
+}
+
+async function callGemini(apiKey, contents) {
+  const nowAlgeria = new Date().toLocaleString("en-CA", { timeZone: "Africa/Algiers", hour12: false });
+  return postGeminiWithFallback(apiKey, {
+    systemInstruction: {
+      parts: [{
+        text: `أنت المساعد الشخصي الذكي لهيثم. التوقيت الحالي في الجزائر (UTC+1) هو: ${nowAlgeria}.
+أنت مرتبط سحابياً مباشرة بمستودع GitHub (${GITHUB_REPO}) عبر أدواتك. أجب باختصار ووضوح وبنفس لغة المستخدم.`,
+      }],
+    },
+    contents,
+    tools: TOOLS,
+  });
+}
+
+async function analyzeImageWithGemini(apiKey, base64Data, mimeType, prompt) {
+  const data = await postGeminiWithFallback(apiKey, { contents: [{ role: "user", parts: [{ text: prompt }, { inlineData: { mimeType: mimeType || "image/jpeg", data: base64Data } }] }] });
+  return data?.candidates?.[0]?.content?.parts?.filter((p) => p.text).map((p) => p.text).join("\n").trim() || "تعذر تحليل الصورة.";
+}
+
+async function callTavily(apiKey, query) {
+  const res = await fetch("https://api.tavily.com/search", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ api_key: apiKey, query, search_depth: "basic", max_results: 5, include_answer: true }) });
+  return res.json();
+}
+
+async function callGoogleScript(scriptUrl, action, args, env) {
+  const googleSecret = getGoogleSecret(env);
+  if (!googleSecret) return { error: "متغير GOOGLE_SECRET غير مضبوط." };
+  const res = await fetch(scriptUrl, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ secret: googleSecret, action, ...(args || {}) }) });
+  return res.json();
+}
+
+async function downloadTelegramFile(token, fileId) {
+  const metaRes = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`);
+  const meta = await metaRes.json();
+  const filePath = meta?.result?.file_path;
+  if (!meta?.ok || !filePath) throw new Error("تعذر جلب مسار الصورة من تيليغرام.");
+  const fileRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
+  if (!fileRes.ok) throw new Error("تعذر تنزيل الصورة من تيليغرام.");
+  return { base64: arrayBufferToBase64(await fileRes.arrayBuffer()), mimeType: filePath.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg" };
+}
+
+async function sendTelegramPhoto(token, chatId, base64Data, mimeType, caption, replyMarkup = null) {
+  const binaryStr = atob(base64Data);
+  const bytes = new Uint8Array(binaryStr.length);
+  for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+  const ext = mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg";
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("photo", new Blob([bytes], { type: mimeType || "image/jpeg" }), `receipt.${ext}`);
+  if (caption) form.append("caption", caption.slice(0, 1000));
+  if (replyMarkup) form.append("reply_markup", JSON.stringify(replyMarkup));
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, { method: "POST", body: form });
+  return res.ok;
+}
+
+async function answerCallbackQuery(token, callbackQueryId, text) {
+  await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ callback_query_id: callbackQueryId, text }),
+  });
+}
+
+async function sendTelegramDocument(token, chatId, arrayBuffer, mimeType, fileName, caption) {
+  const form = new FormData();
+  form.append("chat_id", String(chatId));
+  form.append("document", new Blob([arrayBuffer], { type: mimeType || "application/octet-stream" }), fileName || "file_from_phone");
+  if (caption) form.append("caption", caption.slice(0, 1000));
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: "POST", body: form });
+  return res.ok;
+}
+
+async function sendTelegram(token, chatId, text) {
+  const url = `https://api.telegram.org/bot${token}/sendMessage`;
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chatId, text, parse_mode: "Markdown" }) });
+  if (!res.ok) {
+    await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: chatId, text }) });
+  }
+}
