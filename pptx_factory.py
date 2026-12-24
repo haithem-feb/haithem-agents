@@ -47,6 +47,7 @@ WHATSAPP_LINK = os.getenv("WHATSAPP_LINK", "").strip() or "الرابط في ا�
 
 CUSTOM_STYLE = os.getenv("CUSTOM_STYLE", "").strip()
 CUSTOM_OUTLINE = os.getenv("CUSTOM_OUTLINE", "").strip()
+CREATIVE_FREEDOM = os.getenv("CREATIVE_FREEDOM", "true").strip().lower() in ("1", "true", "yes", "on")
 
 GOOGLE_SCRIPT_URL = os.getenv("GOOGLE_SCRIPT_URL", "").strip()
 GOOGLE_SECRET = os.getenv("GOOGLE_SECRET", "").strip()
@@ -63,6 +64,8 @@ TIKTOK_PRIVACY_LEVEL = os.getenv("TIKTOK_PRIVACY_LEVEL", "PUBLIC_TO_EVERYONE").s
 BARIDIMOB_RIP = "00799999002910315844"
 OUTPUT_ROOT = Path("pptx_studio")
 LOG_FILE = OUTPUT_ROOT / "studio_log.json"
+PERF_MEMORY_FILE = OUTPUT_ROOT / "performance_memory.json"
+AUTO_SKILLS_DIR = Path("skills/auto")
 MUSIC_DIR = Path("assets/music")
 TEMPLATES_DIR = Path(os.getenv("PPTX_TEMPLATES_DIR", "assets"))
 TEMPLATES_MANIFEST = TEMPLATES_DIR / "templates_manifest.json"
@@ -262,6 +265,54 @@ def load_log() -> dict:
 def save_log(data: dict):
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     LOG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+# ================= التعلّم الذاتي وذاكرة الأداء =================
+def load_auto_skill_hints(limit: int = 3) -> str:
+    if not AUTO_SKILLS_DIR.exists():
+        return ""
+    files = sorted(AUTO_SKILLS_DIR.glob("*.md"))[-limit:]
+    hints = []
+    for p in files:
+        try:
+            hints.append(f"[{p.stem}] {p.read_text(encoding='utf-8').strip()[:260]}")
+        except Exception:
+            continue
+    return "\n".join(hints)
+
+
+def record_performance_memory(plan: dict, qa_status: str, tpl_used: str, actual_slides: int):
+    OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+    data = {"runs": []}
+    if PERF_MEMORY_FILE.exists():
+        try:
+            data = json.loads(PERF_MEMORY_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            data = {"runs": []}
+    runs = data.get("runs") if isinstance(data.get("runs"), list) else []
+    runs.append({
+        "at": now_iso(),
+        "lang": plan.get("language", ""),
+        "style": (plan.get("theme") or {}).get("name", ""),
+        "template": tpl_used,
+        "slides": actual_slides,
+        "qa_status": qa_status,
+    })
+    data["runs"] = runs[-60:]
+    PERF_MEMORY_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def evolve_creative_skill_note(plan: dict, qa_status: str):
+    if "مقبول" not in qa_status and "Approved" not in qa_status and "تم التصحيح" not in qa_status:
+        return
+    AUTO_SKILLS_DIR.mkdir(parents=True, exist_ok=True)
+    lang_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", (plan.get("language") or "general").lower()).strip("-") or "general"
+    out = AUTO_SKILLS_DIR / f"layout_{lang_slug}.md"
+    style_name = (plan.get("theme") or {}).get("name", "")
+    tpl_used = plan.get("used_template", "")
+    entry = f"- [{now_iso()}] style={style_name} | mode={tpl_used} | qa={qa_status}"
+    lines = out.read_text(encoding="utf-8").splitlines()[-14:] if out.exists() else ["# Auto Layout Hints"]
+    out.write_text("\n".join([*lines, entry]) + "\n", encoding="utf-8")
 
 
 # ================= إدارة مكتبة القوالب =================
@@ -1021,6 +1072,8 @@ def agent_art_director(trend_brief: dict, pages: int, last_style_name: str = "",
 
     manifest = load_templates_manifest(TEMPLATES_DIR)
     manifest_hint = f"\nTemplate Library Reference (available .pptx files): {list(manifest.keys())[:10]}\n" if manifest else ""
+    auto_hints = load_auto_skill_hints()
+    auto_hints_block = f"\nLearned Creative Hints (optional inspiration, do NOT copy rigidly):\n{auto_hints}\n" if auto_hints else ""
 
     styles_desc = "\n".join(f"- {s['name']} ({'Light' if s['is_light'] else 'Dark'} | {s['archetype']}): best for {s['best_for']}" for s in DESIGN_STYLES)
     outline_block = f"\nClient Requested Research Outline / Chapters (MUST follow closely):\n{custom_outline[:1200]}\n" if custom_outline else ""
@@ -1030,7 +1083,7 @@ def agent_art_director(trend_brief: dict, pages: int, last_style_name: str = "",
 Topic: {topic}
 Language: {lang}
 Total slides requested: {pages} (Cover + {total_content} content slides + References)
-Chapters to plan: {num_chapters}{style_hint}{outline_block}{manifest_hint}
+Chapters to plan: {num_chapters}{style_hint}{outline_block}{manifest_hint}{auto_hints_block}
 Available Design Schools (MUST pick a DIFFERENT style from '{last_style_name}' unless Client Requested Style is specified):
 {styles_desc}
 
@@ -1532,16 +1585,20 @@ def agent_pptx_designer(plan: dict, work_dir: Path, out_pptx: Path, preferred_te
     hero_asset = hero_cutout if hero_cutout.exists() else None
 
     pref_l = (preferred_template or "").strip().lower()
-    force_creative = pref_l in ("creative", "none", "auto_creative", "no_template")
+    strict_mode = pref_l in ("strict", "strict_template")
+    force_creative = (
+        pref_l in ("creative", "none", "auto_creative", "no_template")
+        or (CREATIVE_FREEDOM and not strict_mode and not pref_l.endswith(".pptx"))
+    )
 
     tpl_path = None
     if not force_creative:
         tpl_candidates = list_template_files(TEMPLATES_DIR)
-        if preferred_template:
+        if preferred_template and pref_l.endswith(".pptx"):
             cand = TEMPLATES_DIR / preferred_template
             if cand.exists():
                 tpl_path = cand
-        if tpl_path is None and tpl_candidates:
+        if tpl_path is None and strict_mode and tpl_candidates:
             tpl_path = pick_template_file(
                 last_template=plan.get("last_template", ""),
                 templates_dir=TEMPLATES_DIR,
@@ -2622,7 +2679,7 @@ def main():
     last_music = projects[-1].get("music", "") if projects else ""
     last_template = projects[-1].get("template", "") if projects else ""
 
-    log_step(f"[1/6] Trend Scout starting... (private_order={is_private_order})")
+    log_step(f"[1/6] Trend Scout starting... (private_order={is_private_order}, creative_freedom={CREATIVE_FREEDOM})")
     trend_brief = agent_trend_scout(args.topic.strip(), args.lang.strip(), used_topics)
     log_step(f"[1/6] Topic: {trend_brief.get('chosen_topic')} ({trend_brief.get('language')})")
 
@@ -2646,7 +2703,7 @@ def main():
     work_dir = OUTPUT_ROOT / f"run_{stamp}"
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    log_step("[3/6] Designing PPTX (V6.5 + 30-Slide Template Library)...")
+    log_step("[3/6] Designing PPTX (Creative Freedom + Template Library)...")
     pptx_path = agent_pptx_designer(plan, work_dir, work_dir / f"presentation_{stamp}.pptx", preferred_template=args.template.strip())
 
     log_step("[4/6] Final QA Critic Loop...")
@@ -2682,6 +2739,8 @@ def main():
             "drive_url": drive_url,
         })
         save_log(log)
+        record_performance_memory(plan, qa_status, tpl_used, actual_slides)
+        evolve_creative_skill_note(plan, qa_status)
         log_step("[DONE] Private client order completed successfully.")
         return
 
@@ -2740,6 +2799,8 @@ def main():
         "video": str(mp4_path),
     })
     save_log(log)
+    record_performance_memory(plan, qa_status, tpl_used, actual_slides)
+    evolve_creative_skill_note(plan, qa_status)
     log_step("[DONE] Factory run completed successfully.")
 
 
