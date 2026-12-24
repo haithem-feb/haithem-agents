@@ -79,6 +79,36 @@ jobs:
       - name: Verify Template Library
         run: |
           ls -la assets || true
+          python3 - <<'EOF'
+          from pathlib import Path
+          from pptx import Presentation
+
+          assets = Path("assets")
+          slots = {
+              "TITLE", "SUBTITLE", "HERO_IMG", "BG_IMG", "CHART_IMG",
+              "BULLETS", "FOOTER", "TABLE_PLACEHOLDER",
+              "CARD_1_TITLE", "CARD_1_BODY", "CARD_2_TITLE", "CARD_2_BODY",
+              "CARD_3_TITLE", "CARD_3_BODY", "KPI_1_VAL", "KPI_1_LBL",
+              "QUOTE_TEXT", "QUOTE_AUTHOR"
+          }
+          files = sorted(p for p in assets.glob("*.pptx") if not p.name.startswith("~$"))
+          print(f"Found {len(files)} template files.")
+          for p in files:
+              prs = Presentation(str(p))
+              found = set()
+              table_slides = 0
+              for s in prs.slides:
+                  has_tbl = False
+                  for shp in s.shapes:
+                      nm = (shp.name or "").strip().upper()
+                      if nm in slots:
+                          found.add(nm)
+                      if shp.has_table:
+                          has_tbl = True
+                  if has_tbl:
+                      table_slides += 1
+              print(f"{p.name}: slides={len(prs.slides)} | table_slides={table_slides} | matched_slots={sorted(found)}")
+          EOF
 
       - name: Run PPTX & TikTok Factory
         env:
