@@ -3,73 +3,382 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>طلب عرض PowerPoint احترافي</title>
+  <title>ProSlides DZ — Order Custom PowerPoint</title>
   <style>
-    body { font-family: Tahoma, Arial, sans-serif; background: #f5f5f5; color: #111; margin: 0; padding: 20px; }
-    .card { max-width: 480px; margin: 0 auto; background: #fff; padding: 24px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
-    h2 { margin-top: 0; font-size: 20px; text-align: center; }
-    label { display: block; margin-top: 14px; font-weight: bold; font-size: 14px; }
-    input, select, textarea { width: 100%; padding: 10px; margin-top: 6px; border: 1px solid #ccc; border-radius: 6px; box-sizing: border-box; font-size: 14px; }
-    .price-box { background: #111; color: #fff; padding: 14px; border-radius: 8px; margin-top: 18px; text-align: center; }
-    .rip-box { background: #f0f0f0; padding: 12px; border-radius: 6px; margin-top: 12px; font-size: 13px; text-align: center; direction: ltr; }
-    button { width: 100%; margin-top: 18px; padding: 12px; background: #111; color: #fff; border: none; border-radius: 6px; font-size: 16px; cursor: pointer; }
-    button:disabled { background: #777; }
-    #status { margin-top: 14px; text-align: center; font-weight: bold; font-size: 14px; }
+    :root {
+      --bg: #070b14;
+      --card: #0f172a;
+      --card-2: #162033;
+      --border: #24324a;
+      --accent: #38bdf8;
+      --accent-2: #0ea5e9;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+      background: radial-gradient(circle at top, #111c33 0%, var(--bg) 60%);
+      color: var(--text);
+      margin: 0;
+      padding: 20px 14px 48px;
+      line-height: 1.5;
+    }
+    .container { max-width: 720px; margin: 0 auto; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; gap: 10px; }
+    .brand { font-weight: 800; font-size: 19px; }
+    .brand span { color: var(--accent); }
+    .lang-switch { display: flex; gap: 5px; background: var(--card); padding: 4px; border-radius: 10px; border: 1px solid var(--border); }
+    .lang-btn {
+      background: transparent; color: var(--muted); border: none; padding: 6px 11px;
+      border-radius: 7px; cursor: pointer; font-weight: 700; font-size: 12.5px;
+    }
+    .lang-btn.active { background: var(--accent); color: #07101d; }
+
+    .hero { text-align: center; margin-bottom: 26px; }
+    .hero h1 { margin: 0 0 8px; font-size: 25px; }
+    .hero p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    .section-title { font-size: 15px; font-weight: 700; color: var(--accent); margin: 0 0 12px; }
+
+    .portfolio-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin-bottom: 26px;
+    }
+    .sample-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .sample-img-wrap {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: linear-gradient(135deg, #0b1120 0%, #1e293b 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .sample-img-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .sample-meta { padding: 10px 12px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      padding: 24px;
+      border-radius: 16px;
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.35);
+    }
+    label { display: block; margin-top: 15px; font-weight: 700; font-size: 13.5px; color: #e2e8f0; }
+    input[type="text"], input[type="email"], input[type="number"], select, textarea {
+      width: 100%; padding: 11px 12px; margin-top: 6px;
+      background: var(--card-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 9px; font-size: 14px; outline: none;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 520px) { .row { grid-template-columns: 1fr; } }
+
+    .styles-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+    @media (max-width: 480px) { .styles-grid { grid-template-columns: 1fr; } }
+    .style-option {
+      border: 1.5px solid var(--border); background: var(--card-2);
+      border-radius: 10px; padding: 10px; cursor: pointer;
+      display: flex; align-items: center; gap: 10px; font-size: 12.5px;
+    }
+    .style-option input { display: none; }
+    .style-option.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.1); }
+    .swatch { width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.2); }
+
+    .price-box {
+      background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%);
+      color: #fff; padding: 16px; border-radius: 12px; margin-top: 20px; text-align: center;
+    }
+    .price-rule { font-size: 12px; opacity: 0.92; }
+    .price-val { font-size: 28px; font-weight: 800; display: block; margin-top: 4px; }
+
+    .rip-box {
+      background: var(--card-2); border: 1px dashed var(--accent);
+      padding: 13px; border-radius: 10px; margin-top: 12px;
+      display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+    }
+    .rip-code { font-family: monospace; font-size: 14.5px; font-weight: 700; direction: ltr; color: var(--accent); }
+    .copy-btn {
+      background: rgba(56, 189, 248, 0.15); color: var(--accent);
+      border: 1px solid var(--accent); padding: 6px 12px; border-radius: 7px;
+      cursor: pointer; font-size: 12px; font-weight: 700;
+    }
+
+    .info-box {
+      background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25);
+      color: #bae6fd; padding: 11px 13px; border-radius: 9px; margin-top: 12px; font-size: 12.5px;
+    }
+
+    input[type="file"] {
+      width: 100%; margin-top: 6px; padding: 10px; background: var(--card-2);
+      border: 1px dashed var(--border); border-radius: 9px; color: var(--muted); font-size: 13px;
+    }
+
+    .submit-btn {
+      width: 100%; margin-top: 20px; padding: 14px;
+      background: var(--accent); color: #07101d; border: none; border-radius: 10px;
+      font-size: 16px; font-weight: 800; cursor: pointer;
+    }
+    .submit-btn:hover { background: var(--accent-2); color: #fff; }
+    .submit-btn:disabled { background: #334155; color: #94a3b8; cursor: not-allowed; }
+    #status { margin-top: 14px; text-align: center; font-weight: 700; font-size: 14px; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h2>طلب عرض PowerPoint احترافي</h2>
-    <form id="orderForm">
-      <label>موضوع العرض</label>
-      <input type="text" id="topic" required placeholder="مثال: الذكاء الاصطناعي في التعليم" />
-
-      <label>اللغة</label>
-      <select id="language">
-        <option value="العربية">العربية</option>
-        <option value="الفرنسية">الفرنسية</option>
-        <option value="الإنجليزية">الإنجليزية</option>
-      </select>
-
-      <label>عدد الشرائح</label>
-      <input type="number" id="pages" min="5" max="60" value="10" required />
-
-      <label>ملاحظات إضافية (اختياري)</label>
-      <textarea id="notes" rows="2" placeholder="اسم الجامعة، نقاط مهمة..."></textarea>
-
-      <label>رقم الهاتف أو حساب تيليغرام / إنستغرام للتسليم</label>
-      <input type="text" id="contact" required placeholder="مثال: 0550... أو @username" />
-
-      <div class="price-box">
-        السعر الإجمالي: <span id="priceDisplay">1000</span> دج
+  <div class="container">
+    <div class="topbar">
+      <div class="brand">Pro<span>Slides</span> DZ</div>
+      <div class="lang-switch">
+        <button type="button" class="lang-btn active" data-lang="ar">العربية</button>
+        <button type="button" class="lang-btn" data-lang="fr">FR</button>
+        <button type="button" class="lang-btn" data-lang="en">EN</button>
       </div>
+    </div>
 
-      <div class="rip-box">
-        <strong>BaridiMob RIP:</strong><br />
-        00799999002910315844
+    <div class="hero">
+      <h1 data-i18n="heroTitle">صمّم عرض PowerPoint احترافي مخصص</h1>
+      <p data-i18n="heroSub">عروض خاصة 100% لا تُنشر على تيك توك — يصلك رابط Google Drive تلقائياً على بريدك Gmail فور تأكيد الدفع</p>
+    </div>
+
+    <div class="section-title" data-i18n="portfolioTitle">نماذج حقيقية من أعمالنا</div>
+    <div class="portfolio-grid">
+      <div class="sample-card">
+        <div class="sample-img-wrap">
+          <img src="assets/sample1.jpg" alt="Sample 1" onerror="this.style.display='none'" />
+        </div>
+        <div class="sample-meta"><span>Apple Dark Cyan</span><span>15 Slides</span></div>
       </div>
+      <div class="sample-card">
+        <div class="sample-img-wrap">
+          <img src="assets/sample2.jpg" alt="Sample 2" onerror="this.style.display='none'" />
+        </div>
+        <div class="sample-meta"><span>Swiss Editorial</span><span>20 Slides</span></div>
+      </div>
+      <div class="sample-card">
+        <div class="sample-img-wrap">
+          <img src="assets/sample3.jpg" alt="Sample 3" onerror="this.style.display='none'" />
+        </div>
+        <div class="sample-meta"><span>Carbon Luxury</span><span>10 Slides</span></div>
+      </div>
+    </div>
 
-      <label>رفع صورة وصل الدفع (BaridiMob)</label>
-      <input type="file" id="receipt" accept="image/*" required />
+    <div class="card">
+      <form id="orderForm">
+        <label data-i18n="lblTopic">موضوع العرض</label>
+        <input type="text" id="topic" required data-i18n-ph="phTopic" placeholder="مثال: الذكاء الاصطناعي في التعليم العالي" />
 
-      <button type="submit" id="submitBtn">تأكيد وإرسال الطلب</button>
-      <div id="status"></div>
-    </form>
+        <div class="row">
+          <div>
+            <label data-i18n="lblLang">لغة العرض</label>
+            <select id="language">
+              <option value="Arabic">العربية (Arabic)</option>
+              <option value="French">الفرنسية (Français)</option>
+              <option value="English">الإنجليزية (English)</option>
+            </select>
+          </div>
+          <div>
+            <label data-i18n="lblPages">عدد الشرائح (5 إلى 30)</label>
+            <input type="number" id="pages" min="5" max="30" value="10" required />
+          </div>
+        </div>
+
+        <label data-i18n="lblStyle">اختر الستايل (التصميم)</label>
+        <div class="styles-grid" id="stylesGrid">
+          <label class="style-option active">
+            <input type="radio" name="style" value="Apple Dark Cyan" checked />
+            <span class="swatch" style="background: linear-gradient(135deg,#0a0e1a 55%,#38bdf8 55%);"></span>
+            <span>Apple Dark Cyan</span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="style" value="Swiss Editorial Light" />
+            <span class="swatch" style="background: linear-gradient(135deg,#f8f7f4 55%,#2563eb 55%);"></span>
+            <span>Swiss Editorial Light</span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="style" value="Corporate Consulting Pro" />
+            <span class="swatch" style="background: linear-gradient(135deg,#ffffff 55%,#0d9488 55%);"></span>
+            <span>Corporate Consulting</span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="style" value="Warm Magazine Editorial" />
+            <span class="swatch" style="background: linear-gradient(135deg,#fbf8f3 55%,#d95d39 55%);"></span>
+            <span>Warm Magazine</span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="style" value="Crimson Noir Keynote" />
+            <span class="swatch" style="background: linear-gradient(135deg,#0e0b0d 55%,#ef4444 55%);"></span>
+            <span>Crimson Noir</span>
+          </label>
+          <label class="style-option">
+            <input type="radio" name="style" value="Carbon Amber Luxury" />
+            <span class="swatch" style="background: linear-gradient(135deg,#101014 55%,#f59e0b 55%);"></span>
+            <span>Carbon Amber Luxury</span>
+          </label>
+        </div>
+
+        <label data-i18n="lblOutline">خطة البحث أو المحاور المطلوبة (اختياري)</label>
+        <textarea id="outline" rows="4" data-i18n-ph="phOutline" placeholder="الصق هنا خطة البحث، الفصول، أو النقاط التي تريد التركيز عليها في الشرائح..."></textarea>
+
+        <div class="row">
+          <div>
+            <label data-i18n="lblEmail">البريد الإلكتروني للتسليم (Gmail)</label>
+            <input type="email" id="email" required placeholder="name@gmail.com" />
+          </div>
+          <div>
+            <label data-i18n="lblContact">هاتف / تيليغرام (احتياطي)</label>
+            <input type="text" id="contact" placeholder="0550... / @user" />
+          </div>
+        </div>
+
+        <div class="price-box">
+          <div class="price-rule" data-i18n="priceRule">1000 دج حتى 10 شرائح + 200 دج لكل 5 شرائح إضافية</div>
+          <span class="price-val"><span id="priceDisplay">1000</span> <span data-i18n="currency">دج</span></span>
+        </div>
+
+        <div class="rip-box">
+          <div>
+            <div style="font-size:11.5px;color:var(--muted);">BaridiMob RIP</div>
+            <div class="rip-code">00799999002910315844</div>
+          </div>
+          <button type="button" class="copy-btn" id="copyRipBtn" data-i18n="copyBtn">نسخ RIP</button>
+        </div>
+
+        <div class="info-box" data-i18n="infoNote">
+          سيصلك إيميل فوري يؤكد استلام طلبك. عرضك يبقى خاصاً 100% ولا يُنشر على تيك توك، وفور تأكيدنا لوصل الدفع يبدأ التصميم تلقائياً ويصلك رابط Google Drive على بريدك.
+        </div>
+
+        <label data-i18n="lblReceipt">رفع صورة وصل الدفع (BaridiMob)</label>
+        <input type="file" id="receipt" accept="image/*" required />
+
+        <button type="submit" class="submit-btn" id="submitBtn" data-i18n="submitBtn">إرسال الطلب بانتظار تأكيد الدفع</button>
+        <div id="status"></div>
+      </form>
+    </div>
   </div>
 
   <script>
-    const WORKER_ORDER_URL = "https://YOUR-WORKER.workers.dev/web-order";
+    const WORKER_ORDER_URL = "https://haithem-agent.bhaithem04.workers.dev/web-order";
+
+    const I18N = {
+      ar: {
+        dir: "rtl",
+        heroTitle: "صمّم عرض PowerPoint احترافي مخصص",
+        heroSub: "عروض خاصة 100% لا تُنشر على تيك توك — يصلك رابط Google Drive تلقائياً على بريدك Gmail فور تأكيد الدفع",
+        portfolioTitle: "نماذج حقيقية من أعمالنا",
+        lblTopic: "موضوع العرض",
+        phTopic: "مثال: الذكاء الاصطناعي في التعليم العالي",
+        lblLang: "لغة العرض",
+        lblPages: "عدد الشرائح (5 إلى 30)",
+        lblStyle: "اختر الستايل (التصميم)",
+        lblOutline: "خطة البحث أو المحاور المطلوبة (اختياري)",
+        phOutline: "الصق هنا خطة البحث، الفصول، أو النقاط التي تريد التركيز عليها في الشرائح...",
+        lblEmail: "البريد الإلكتروني للتسليم (Gmail)",
+        lblContact: "هاتف / تيليغرام (احتياطي)",
+        priceRule: "1000 دج حتى 10 شرائح + 200 دج لكل 5 شرائح إضافية",
+        currency: "دج",
+        copyBtn: "نسخ RIP",
+        copiedBtn: "تم النسخ ✓",
+        infoNote: "سيصلك إيميل فوري يؤكد استلام طلبك. عرضك يبقى خاصاً 100% ولا يُنشر على تيك توك، وفور تأكيدنا لوصل الدفع يبدأ التصميم تلقائياً ويصلك رابط Google Drive على بريدك.",
+        lblReceipt: "رفع صورة وصل الدفع (BaridiMob)",
+        submitBtn: "إرسال الطلب بانتظار تأكيد الدفع",
+        sending: "جاري إرسال الطلب والوصل...",
+        success: "تم استلام طلبك بنجاح! تفقد بريدك الإلكتروني لرسالة التأكيد الأولية.",
+        error: "حدث خطأ أثناء الإرسال، حاول مرة أخرى."
+      },
+      fr: {
+        dir: "ltr",
+        heroTitle: "Commandez votre Présentation PowerPoint Pro",
+        heroSub: "100% confidentiel (jamais publié sur TikTok) — lien Google Drive envoyé automatiquement sur votre Gmail après validation",
+        portfolioTitle: "Exemples réels de nos réalisations",
+        lblTopic: "Sujet de la présentation",
+        phTopic: "Ex: Intelligence artificielle dans la finance",
+        lblLang: "Langue du contenu",
+        lblPages: "Nombre de slides (5 à 30)",
+        lblStyle: "Choisissez le style visuel",
+        lblOutline: "Plan de recherche ou axes souhaités (optionnel)",
+        phOutline: "Collez ici votre plan, chapitres ou points clés à inclure...",
+        lblEmail: "Email pour livraison automatique (Gmail)",
+        lblContact: "Téléphone / Telegram (optionnel)",
+        priceRule: "1000 DA jusqu'à 10 slides + 200 DA par 5 slides supplémentaires",
+        currency: "DA",
+        copyBtn: "Copier RIP",
+        copiedBtn: "Copié ✓",
+        infoNote: "Vous recevrez un email immédiat confirmant la réception. Votre fichier reste 100% privé et le lien Google Drive vous est envoyé dès validation du reçu.",
+        lblReceipt: "Capture du reçu BaridiMob",
+        submitBtn: "Envoyer la commande",
+        sending: "Envoi en cours...",
+        success: "Commande reçue ! Vérifiez votre email pour la confirmation initiale.",
+        error: "Erreur lors de l'envoi, veuillez réessayer."
+      },
+      en: {
+        dir: "ltr",
+        heroTitle: "Order a Custom Pro PowerPoint Deck",
+        heroSub: "100% private (never posted on TikTok) — automatic Google Drive delivery to your Gmail once payment is confirmed",
+        portfolioTitle: "Real Samples From Our Studio",
+        lblTopic: "Presentation Topic",
+        phTopic: "E.g., Artificial Intelligence in Modern Finance",
+        lblLang: "Presentation Language",
+        lblPages: "Slide Count (5 to 30)",
+        lblStyle: "Choose Design Style",
+        lblOutline: "Research Outline or Key Chapters (optional)",
+        phOutline: "Paste your outline, chapters, or specific points to cover...",
+        lblEmail: "Email for Automatic Delivery (Gmail)",
+        lblContact: "Phone / Telegram (backup)",
+        priceRule: "1000 DZA up to 10 slides + 200 DZA per 5 extra slides",
+        currency: "DZA",
+        copyBtn: "Copy RIP",
+        copiedBtn: "Copied ✓",
+        infoNote: "You will receive an instant confirmation email. Your deck stays 100% private and your Google Drive link is emailed automatically once payment is verified.",
+        lblReceipt: "Upload BaridiMob Payment Receipt",
+        submitBtn: "Submit Order for Verification",
+        sending: "Submitting order and receipt...",
+        success: "Order received! Check your email for the initial confirmation.",
+        error: "Submission failed. Please try again."
+      }
+    };
+
+    let currentLang = "ar";
+    function applyLang(lang) {
+      currentLang = lang;
+      const t = I18N[lang];
+      document.documentElement.lang = lang;
+      document.documentElement.dir = t.dir;
+      document.querySelectorAll(".lang-btn").forEach(b => b.classList.toggle("active", b.dataset.lang === lang));
+      document.querySelectorAll("[data-i18n]").forEach(el => { if (t[el.dataset.i18n]) el.textContent = t[el.dataset.i18n]; });
+      document.querySelectorAll("[data-i18n-ph]").forEach(el => { if (t[el.dataset.i18nPh]) el.placeholder = t[el.dataset.i18nPh]; });
+    }
+    document.querySelectorAll(".lang-btn").forEach(btn => btn.addEventListener("click", () => applyLang(btn.dataset.lang)));
+
+    const styleOptions = document.querySelectorAll(".style-option");
+    styleOptions.forEach(opt => {
+      opt.addEventListener("click", () => {
+        styleOptions.forEach(o => o.classList.remove("active"));
+        opt.classList.add("active");
+        opt.querySelector("input").checked = true;
+      });
+    });
 
     const pagesInput = document.getElementById("pages");
     const priceDisplay = document.getElementById("priceDisplay");
-
     function calcPrice(n) {
       const p = Math.max(1, Number(n) || 10);
       return p <= 10 ? 1000 : 1000 + Math.ceil((p - 10) / 5) * 200;
     }
+    pagesInput.addEventListener("input", () => { priceDisplay.textContent = calcPrice(pagesInput.value); });
 
-    pagesInput.addEventListener("input", () => {
-      priceDisplay.textContent = calcPrice(pagesInput.value);
+    document.getElementById("copyRipBtn").addEventListener("click", async () => {
+      await navigator.clipboard.writeText("00799999002910315844").catch(() => {});
+      const btn = document.getElementById("copyRipBtn");
+      btn.textContent = I18N[currentLang].copiedBtn;
+      setTimeout(() => { btn.textContent = I18N[currentLang].copyBtn; }, 1800);
     });
 
     document.getElementById("orderForm").addEventListener("submit", async (e) => {
@@ -77,7 +386,8 @@
       const btn = document.getElementById("submitBtn");
       const status = document.getElementById("status");
       btn.disabled = true;
-      status.textContent = "جاري إرسال الطلب...";
+      status.style.color = "#38bdf8";
+      status.textContent = I18N[currentLang].sending;
 
       try {
         const file = document.getElementById("receipt").files[0];
@@ -92,31 +402,34 @@
           topic: document.getElementById("topic").value.trim(),
           language: document.getElementById("language").value,
           pages: Number(pagesInput.value),
+          style: document.querySelector('input[name="style"]:checked').value,
+          outline: document.getElementById("outline").value.trim(),
           price: calcPrice(pagesInput.value),
-          notes: document.getElementById("notes").value.trim(),
+          email: document.getElementById("email").value.trim(),
           contact: document.getElementById("contact").value.trim(),
+          ui_lang: currentLang,
           receipt_base64: base64,
-          receipt_mime: file.type || "image/jpeg",
+          receipt_mime: file.type || "image/jpeg"
         };
 
         const res = await fetch(WORKER_ORDER_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(payload)
         });
-
         const data = await res.json();
         if (data.ok) {
-          status.style.color = "green";
-          status.textContent = "تم استلام طلبك بنجاح! سنتواصل معك قريباً لتسليم العرض.";
+          status.style.color = "#22c55e";
+          status.textContent = `${I18N[currentLang].success}${data.order_id ? ` (${data.order_id})` : ""}`;
           e.target.reset();
+          styleOptions.forEach((o, i) => o.classList.toggle("active", i === 0));
           priceDisplay.textContent = "1000";
         } else {
-          throw new Error(data.error || "فشل الإرسال");
+          throw new Error(data.error || "Failed");
         }
       } catch (err) {
-        status.style.color = "red";
-        status.textContent = "حدث خطأ أثناء الإرسال، حاول مرة أخرى.";
+        status.style.color = "#ef4444";
+        status.textContent = I18N[currentLang].error;
       } finally {
         btn.disabled = false;
       }
