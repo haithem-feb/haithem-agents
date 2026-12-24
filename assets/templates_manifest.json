@@ -1,0 +1,82 @@
+{
+  "neon_tech.pptx": {
+    "slides": 30,
+    "tone": "dark_tech",
+    "palette": "deep_navy_cyan",
+    "best_for": ["tech", "ai", "cybersecurity", "software", "cloud"],
+    "has_closing_slide": true,
+    "key_slots": ["TITLE", "SUBTITLE", "HERO_IMG", "BG_IMG", "CHART_IMG", "BULLETS", "KPI_1_VAL", "KPI_1_LBL", "FOOTER"]
+  },
+  "exec_navy.pptx": {
+    "slides": 30,
+    "tone": "dark_executive",
+    "palette": "navy_gold",
+    "best_for": ["finance", "banking", "economics", "strategy", "consulting", "audit"],
+    "has_closing_slide": true,
+    "key_slots": ["TITLE", "SUBTITLE", "HERO_IMG", "CHART_IMG", "TABLE_PLACEHOLDER", "KPI_1_VAL", "KPI_1_LBL", "FOOTER"]
+  },
+  "editorial_light.pptx": {
+    "slides": 30,
+    "tone": "light_editorial",
+    "palette": "offwhite_ink",
+    "best_for": ["design", "architecture", "marketing", "education", "culture"],
+    "has_closing_slide": true,
+    "key_slots": ["TITLE", "SUBTITLE", "CARD_1_TITLE", "CARD_1_BODY", "BULLETS", "QUOTE_TEXT", "QUOTE_AUTHOR", "FOOTER"]
+  },
+  "data_focus.pptx": {
+    "slides": 30,
+    "tone": "analytical",
+    "palette": "data_accent",
+    "best_for": ["analytics", "statistics", "charts", "metrics", "research"],
+    "has_closing_slide": true,
+    "key_slots": ["TITLE", "SUBTITLE", "CHART_IMG", "BULLETS", "KPI_1_VAL", "KPI_1_LBL", "TABLE_PLACEHOLDER", "FOOTER"]
+  },
+  "grid_compare.pptx": {
+    "slides": 30,
+    "tone": "structured_comparison",
+    "palette": "grid_contrast",
+    "best_for": ["comparison", "benchmarks", "tables", "systems", "tradeoffs"],
+    "has_closing_slide": true,
+    "key_slots": ["TITLE", "SUBTITLE", "TABLE_PLACEHOLDER", "CARD_1_TITLE", "CARD_1_BODY", "BULLETS", "FOOTER"]
+  },
+  "warm_pitch.pptx": {
+    "slides": 30,
+    "tone": "warm_editorial",
+    "palette": "cream_terracotta",
+    "best_for": ["startup_pitch", "ventures", "history", "healthcare", "sustainability", "lifestyle"],
+    "has_closing_slide": true,
+    "key_slots": ["TITLE", "SUBTITLE", "HERO_IMG", "CARD_1_TITLE", "CARD_1_BODY", "QUOTE_TEXT", "QUOTE_AUTHOR", "FOOTER"]
+  },
+  "dark_cards.pptx": {
+    "slides": 30,
+    "tone": "dark_dramatic",
+    "palette": "noir_cards",
+    "best_for": ["medicine", "urgency", "storytelling", "cutout_hero", "keynote"],
+    "has_closing_slide": true,
+    "key_slots": ["TITLE", "SUBTITLE", "HERO_IMG", "CARD_1_TITLE", "CARD_1_BODY", "CARD_2_TITLE", "CARD_2_BODY", "CARD_3_TITLE", "CARD_3_BODY", "FOOTER"]
+  },
+  "minimal_mono.pptx": {
+    "slides": 30,
+    "tone": "minimal_monochrome",
+    "palette": "black_white_gray",
+    "best_for": ["luxury", "crypto", "energy", "executive_brief", "architecture"],
+    "has_closing_slide": true,
+    "key_slots": ["TITLE", "SUBTITLE", "CARD_1_TITLE", "CARD_1_BODY", "QUOTE_TEXT", "QUOTE_AUTHOR", "FOOTER"]
+  },
+  "split_hero.pptx": {
+    "slides": 30,
+    "tone": "split_layout",
+    "palette": "editorial_split",
+    "best_for": ["product_showcase", "rtl_decks", "launches", "overview"],
+    "has_closing_slide": true,
+    "key_slots": ["TITLE", "SUBTITLE", "HERO_IMG", "BG_IMG", "BULLETS", "FOOTER"]
+  },
+  "closing_cta.pptx": {
+    "slides": 30,
+    "tone": "closing_focused",
+    "palette": "cta_accent",
+    "best_for": ["closing", "cta", "summary", "action_plan"],
+    "has_closing_slide": true,
+    "key_slots": ["TITLE", "SUBTITLE", "CARD_1_TITLE", "CARD_1_BODY", "KPI_1_VAL", "FOOTER"]
+  }
+}
