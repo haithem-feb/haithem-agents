@@ -44,6 +44,10 @@ TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
 CF_API_TOKEN = os.getenv("CLOUDFLARE_API_TOKEN", "").strip()
 CF_ACCOUNT_ID = os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip()
 WHATSAPP_LINK = os.getenv("WHATSAPP_LINK", "").strip() or "الرابط في البايو"
+ORDER_PORTAL_URL = os.getenv(
+    "ORDER_PORTAL_URL",
+    "https://haithem-feb.github.io/haithem-agents/order.html",
+).strip()
 
 CUSTOM_STYLE = os.getenv("CUSTOM_STYLE", "").strip()
 CUSTOM_OUTLINE = os.getenv("CUSTOM_OUTLINE", "").strip()
@@ -213,6 +217,18 @@ def _fix_hashtag_spacing(text: str) -> str:
     s = re.sub(r"(\S)#", r"\1 #", s)
     s = re.sub(r"[ \t]{2,}", " ", s)
     return s.strip()
+
+
+def _normalize_lang_label(lang: str) -> str:
+    s = str(lang or "").strip()
+    low = s.lower()
+    if low.startswith("ar"):
+        return "Arabic"
+    if low.startswith("fr") or "frenc" in low:
+        return "French"
+    if low.startswith("en"):
+        return "English"
+    return s or "Arabic"
 
 
 def find_font(bold: bool = True) -> str:
@@ -855,7 +871,7 @@ def call_openai_json(
         raise
 
 
-def call_gemini_json(prompt: str, timeout: int = 28) -> dict:
+def call_gemini_json(prompt: str, timeout: int = 38) -> dict:
     model_name = "models/gemini-2.5-flash"
     try:
         list_req = urllib.request.Request(f"https://generativelanguage.googleapis.com/v1beta/models?key={GEMINI_API_KEY}", headers={"User-Agent": UA_HEADERS["User-Agent"]})
@@ -874,16 +890,16 @@ def call_gemini_json(prompt: str, timeout: int = 28) -> dict:
 
 def _invoke_provider(provider: str, prompt: str) -> dict:
     if provider == "gemini" and GEMINI_API_KEY:
-        return call_gemini_json(prompt, timeout=28)
+        return call_gemini_json(prompt, timeout=38)
     if provider == "sambanova" and SAMBANOVA_API_KEY:
         m = pick_openai_model("https://api.sambanova.ai/v1/models", SAMBANOVA_API_KEY, "Meta-Llama-3.3-70B-Instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
         return call_openai_json("https://api.sambanova.ai/v1/chat/completions", SAMBANOVA_API_KEY, m, prompt, timeout=24)
     if provider == "groq" and GROQ_API_KEY:
         m = pick_openai_model("https://api.groq.com/openai/v1/models", GROQ_API_KEY, "llama-3.3-70b-versatile", (r"llama-4", r"qwen", r"llama-3\.3", r"deepseek"))
-        return call_openai_json("https://api.groq.com/openai/v1/chat/completions", GROQ_API_KEY, m, prompt, timeout=20)
+        return call_openai_json("https://api.groq.com/openai/v1/chat/completions", GROQ_API_KEY, m, prompt, timeout=24)
     if provider == "nvidia" and NVIDIA_API_KEY:
         m = pick_openai_model("https://integrate.api.nvidia.com/v1/models", NVIDIA_API_KEY, "meta/llama-3.3-70b-instruct", (r"llama-4", r"qwen", r"deepseek", r"llama-3\.3"))
-        return call_openai_json("https://integrate.api.nvidia.com/v1/chat/completions", NVIDIA_API_KEY, m, prompt, timeout=24)
+        return call_openai_json("https://integrate.api.nvidia.com/v1/chat/completions", NVIDIA_API_KEY, m, prompt, timeout=28)
     if provider == "openrouter" and OPENROUTER_API_KEY:
         return call_openai_json(
             "https://openrouter.ai/api/v1/chat/completions",
@@ -891,7 +907,7 @@ def _invoke_provider(provider: str, prompt: str) -> dict:
             "openrouter/free",
             prompt,
             {"HTTP-Referer": "https://github.com/haithem-feb/haithem-agents", "X-Title": "Haithem PPTX Factory"},
-            timeout=18,
+            timeout=22,
             use_json_format=False,
         )
     if provider == "cloudflare" and CF_API_TOKEN and CF_ACCOUNT_ID:
@@ -900,7 +916,7 @@ def _invoke_provider(provider: str, prompt: str) -> dict:
             CF_API_TOKEN,
             "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
             prompt,
-            timeout=20,
+            timeout=24,
             use_json_format=False,
         )
     raise RuntimeError(f"{provider} not configured")
@@ -908,7 +924,7 @@ def _invoke_provider(provider: str, prompt: str) -> dict:
 
 def ask_llm_json(
     prompt: str,
-    order: tuple = ("sambanova", "gemini", "nvidia", "groq", "cloudflare", "openrouter"),
+    order: tuple = ("groq", "cloudflare", "openrouter", "nvidia", "gemini"),
 ) -> dict:
     errors = []
     for provider in order:
@@ -916,8 +932,12 @@ def ask_llm_json(
             return _invoke_provider(provider, prompt)
         except Exception as e:
             err_str = str(e)
+            if any(code in err_str for code in ("401", "402", "403", "PAYMENT REQUIRED")):
+                errors.append(f"{provider}: {e}")
+                log_step(f"[LLM_SKIP] {provider} auth/billing error; skipping retries.")
+                continue
             if "503" in err_str or "429" in err_str or "timed out" in err_str.lower():
-                wait_s = (2.5 if "429" in err_str else 1.2) + random.uniform(0.1, 0.6)
+                wait_s = (1.8 if "429" in err_str else 0.9) + random.uniform(0.1, 0.4)
                 log_step(f"[LLM_RETRY] {provider} transient/timeout error; retrying once in {wait_s:.1f}s...")
                 time.sleep(wait_s)
                 try:
@@ -934,7 +954,7 @@ def ask_llm_json(
                     e = e2
             errors.append(f"{provider}: {e}")
             log_step(f"[LLM_FALLBACK] {provider} failed: {e}")
-            time.sleep(0.35)
+            time.sleep(0.25)
     raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
 
 
@@ -1028,7 +1048,7 @@ def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path 
 
 # ================= الوكلاء =================
 def agent_trend_scout(custom_topic: str, custom_lang: str, used_topics: list[str]) -> dict:
-    lang = custom_lang or random.choice(["Arabic", "French", "English"])
+    lang = _normalize_lang_label(custom_lang) if custom_lang else random.choice(["Arabic", "French", "English"])
     if custom_topic:
         return {"chosen_topic": custom_topic, "language": lang, "angle": "Editorial slide showcase", "music_query": "lofi chill beat"}
 
@@ -1056,7 +1076,7 @@ Return strictly valid JSON:
     try:
         res = ask_llm_json(prompt)
         res["chosen_topic"] = str(res.get("chosen_topic") or "مستقبل التمويل الرقمي").strip()
-        res["language"] = str(res.get("language") or lang).strip()
+        res["language"] = _normalize_lang_label(res.get("language") or lang)
         return res
     except Exception as e:
         log_step(f"[SCOUT_FALLBACK] {e}")
@@ -1064,7 +1084,7 @@ Return strictly valid JSON:
 
 
 def agent_art_director(trend_brief: dict, pages: int, last_style_name: str = "", requested_style: str = "", custom_outline: str = "") -> dict:
-    lang = trend_brief["language"]
+    lang = _normalize_lang_label(trend_brief["language"])
     topic = trend_brief["chosen_topic"]
     total_content = max(4, pages - 2)
     use_dividers = pages > 12
@@ -1127,6 +1147,7 @@ Generate exactly {num_chapters} distinct chapters."""
     blueprint["title"] = smart_truncate(blueprint.get("title") or topic, 56)
     blueprint["subtitle"] = smart_truncate(blueprint.get("subtitle") or "تحليل شامل ورؤية تنفيذية", 90)
     blueprint["hero_word"] = smart_truncate(blueprint.get("hero_word") or str(topic).split()[0], 18)
+    blueprint["language"] = lang
     blueprint["theme"] = style
     blueprint["use_dividers"] = use_dividers
     blueprint["trend_brief"] = trend_brief
@@ -1408,14 +1429,15 @@ def normalize_cards(sl: dict) -> list[dict]:
         title = str(c.get("title", "")).strip()
         body = str(c.get("body", "")).strip()
         if not body and i < len(bullets):
-            body = bullets[i]
+            body = bullets[i % len(bullets)]
+        if not body and title:
+            body = title
         if not title and body:
             title = " ".join(body.split()[:3])
-        if title or body:
-            clean.append({"title": smart_truncate(title, 42), "body": smart_truncate(body, 110)})
-    while len(clean) < 3 and bullets:
-        b = bullets[len(clean) % len(bullets)]
-        clean.append({"title": smart_truncate(" ".join(b.split()[:3]), 36), "body": smart_truncate(b, 100)})
+        if not title and not body:
+            title = f"Point {i + 1}"
+            body = bullets[i % len(bullets)] if bullets else str(sl.get("heading") or "Key insight")
+        clean.append({"title": smart_truncate(title, 42), "body": smart_truncate(body, 110)})
     return clean[:3]
 
 
@@ -1566,7 +1588,7 @@ def _inject_into_template(tpl_path: Path, plan: dict, work_dir: Path, hero_asset
         if sub_end:
             _set_text_keep_style(sub_end, "" if plan.get("is_private_order") else ("للطلب انقر على الرابط في البايو" if is_rtl else "Order via the link in bio"), is_rtl=is_rtl)
         if f_end:
-            _set_text_keep_style(f_end, "" if plan.get("is_private_order") else smart_truncate(WHATSAPP_LINK, 55), is_rtl=is_rtl)
+            _set_text_keep_style(f_end, "" if plan.get("is_private_order") else smart_truncate(ORDER_PORTAL_URL or WHATSAPP_LINK, 55), is_rtl=is_rtl)
 
     trim_slides_to(prs, target_pages, keep_last=(has_closing and target_pages >= 5))
 
@@ -2076,6 +2098,12 @@ def inspect_pptx_programmatically(pptx_path: Path, plan: dict) -> list[str]:
                 issues.append(f"Slide {i} is missing speaker notes.")
             if re.search(r"\bisrael\b|إسرائيل", all_txt, re.I):
                 issues.append(f"Slide {i} contains politically sensitive reference for Algerian audience.")
+        for s_idx, sl in enumerate(plan.get("slides") or [], start=1):
+            if sl.get("layout") in ("kpi_floating", "timeline_clean", "morph_right", "morph_left"):
+                cards = sl.get("cards") or []
+                empty_cards = sum(1 for c in cards[:3] if not str((c or {}).get("body") or "").strip())
+                if empty_cards > 0:
+                    issues.append(f"Content slide {s_idx} has {empty_cards} empty card body(ies).")
     except Exception as e:
         issues.append(f"PPTX inspect error: {e}")
     return issues
@@ -2750,19 +2778,27 @@ def main():
 
     log_step("[6/6] Publishing to TikTok & sending to Telegram...")
     clean_caption = _fix_hashtag_spacing(plan.get("tiktok_caption", ""))
-    lang_l = str(plan.get("language", "Arabic")).lower()
+    lang_label = _normalize_lang_label(plan.get("language", "Arabic"))
+    plan["language"] = lang_label
+    lang_l = lang_label.lower()
+    order_link = ORDER_PORTAL_URL or WHATSAPP_LINK
     if lang_l.startswith("fr"):
         bio_cta = "📌 Pour commander votre présentation pro, cliquez sur le lien en bio 👇"
+        order_line = f"Commande : {order_link}"
         has_cta = "bio" in clean_caption.lower()
     elif lang_l.startswith("en"):
         bio_cta = "📌 To order a custom pro presentation, click the link in bio 👇"
+        order_line = f"Order here: {order_link}"
         has_cta = "bio" in clean_caption.lower()
     else:
         bio_cta = "📌 لطلب عرض PowerPoint احترافي مخصص، انقر على الرابط في البايو 👇"
+        order_line = f"للطلب: {order_link}"
         has_cta = "البايو" in clean_caption
 
     if not has_cta:
         clean_caption = f"{bio_cta}\n\n{clean_caption}".strip()
+    if order_link and order_link not in clean_caption:
+        clean_caption = f"{clean_caption}\n{order_line}".strip()
     plan["tiktok_caption"] = clean_caption
     post_status = auto_post_tiktok_zernio(mp4_path, clean_caption)
     log_step(f"[6/6] TikTok status: {post_status}")
@@ -2776,7 +2812,7 @@ def main():
         f"📡 حالة النشر على TikTok: {post_status}\n"
         + (f"☁️ Google Drive: {drive_url}\n" if drive_url else "")
         + f"\n📝 وصف النشر:\n{plan.get('tiktok_caption', '')}\n"
-        f"📲 رابط الطلب: {WHATSAPP_LINK}\n"
+        f"📲 رابط الطلب: {order_link}\n"
         f"💳 BaridiMob RIP: {BARIDIMOB_RIP}"
     )
     tg_send_file("sendVideo", "video", mp4_path, caption)
