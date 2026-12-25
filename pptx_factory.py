@@ -717,7 +717,10 @@ def _cutout_worker(src_img: Path, out_path: Path) -> Path | None:
         return None
 
     sample = im.resize((64, 64), Image.Resampling.BILINEAR)
-    pixels = list(sample.getdata())
+    if hasattr(sample, "get_flattened_data"):
+        pixels = list(sample.get_flattened_data())
+    else:
+        pixels = list(sample.getdata())
     opaque = [(r, g, b) for r, g, b, a in pixels if a > 80]
     if len(opaque) < 250:
         return None
@@ -2200,7 +2203,7 @@ Return ONLY valid JSON:
         try:
             verdict = ask_llm_json(
                 critic_prompt,
-                order=("openrouter", "nvidia", "gemini", "groq", "cloudflare"),
+                order=("gemini", "groq", "nvidia", "openrouter", "cloudflare"),
             )
         except Exception as e:
             log_step(f"[QA_CRITIC_SKIP] {e}")
@@ -2248,7 +2251,7 @@ Return ONLY valid JSON:
         try:
             fixed_res = ask_llm_json(
                 fixer_prompt,
-                order=("openrouter", "nvidia", "gemini", "groq", "cloudflare"),
+                order=("gemini", "groq", "nvidia", "openrouter", "cloudflare"),
             )
             changed = False
             prev_l = ""
@@ -2712,32 +2715,44 @@ def deliver_to_drive_and_worker(pptx_path: Path, order_id: str) -> str:
     if not (GOOGLE_SCRIPT_URL and GOOGLE_SECRET):
         log_step(f"[DRIVE_DELIVER_SKIP] url={bool(GOOGLE_SCRIPT_URL)} secret={bool(GOOGLE_SECRET)}")
         return ""
-    try:
-        raw_b64 = base64.b64encode(pptx_path.read_bytes()).decode("ascii")
-        payload = {
-            "secret": GOOGLE_SECRET,
-            "action": "upload_file",
-            "filename": pptx_path.name,
-            "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            "base64": raw_b64,
-        }
-        if DRIVE_FOLDER_ID:
-            payload["folder_id"] = DRIVE_FOLDER_ID
-        req = urllib.request.Request(
-            GOOGLE_SCRIPT_URL,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=UA_HEADERS,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=60) as res:
-            raw_body = res.read().decode("utf-8", errors="ignore")
-        log_step(f"[DRIVE_DELIVER_RAW] {raw_body[:300]}")
-        data = json.loads(raw_body)
-        drive_url = str(data.get("url") or data.get("drive_url") or data.get("fileUrl") or "").strip()
-        if not drive_url:
+    raw_b64 = base64.b64encode(pptx_path.read_bytes()).decode("ascii")
+    payload = {
+        "secret": GOOGLE_SECRET,
+        "action": "upload_file",
+        "filename": pptx_path.name,
+        "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "base64": raw_b64,
+    }
+    if DRIVE_FOLDER_ID:
+        payload["folder_id"] = DRIVE_FOLDER_ID
+
+    drive_url = ""
+    for attempt in range(1, 3):
+        try:
+            req = urllib.request.Request(
+                GOOGLE_SCRIPT_URL,
+                data=json.dumps(payload).encode("utf-8"),
+                headers=UA_HEADERS,
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=90) as res:
+                raw_body = res.read().decode("utf-8", errors="ignore")
+            log_step(f"[DRIVE_DELIVER_RAW] attempt={attempt} {raw_body[:300]}")
+            data = json.loads(raw_body)
+            drive_url = str(data.get("url") or data.get("drive_url") or data.get("fileUrl") or "").strip()
+            if drive_url:
+                break
             log_step(f"[DRIVE_DELIVER_WARN] Missing URL in response: {data}")
-            return ""
-        if order_id and WORKER_DELIVER_URL and AGENT_SECRET:
+        except Exception as e:
+            log_step(f"[DRIVE_DELIVER_WARN] attempt={attempt}: {e}")
+            if attempt == 1:
+                time.sleep(2.0)
+
+    if not drive_url:
+        return ""
+
+    if order_id and WORKER_DELIVER_URL and AGENT_SECRET:
+        try:
             d_req = urllib.request.Request(
                 WORKER_DELIVER_URL,
                 data=json.dumps({"order_id": order_id, "drive_url": drive_url}).encode("utf-8"),
@@ -2746,12 +2761,11 @@ def deliver_to_drive_and_worker(pptx_path: Path, order_id: str) -> str:
             )
             with urllib.request.urlopen(d_req, timeout=30) as d_res:
                 log_step(f"[DRIVE_DELIVER] Worker updated: {d_res.read().decode('utf-8', errors='ignore')[:200]}")
-        else:
-            log_step(f"[DRIVE_DELIVER_SKIP_WORKER] order_id={bool(order_id)} worker_url={bool(WORKER_DELIVER_URL)} secret={bool(AGENT_SECRET)}")
-        return drive_url
-    except Exception as e:
-        log_step(f"[DRIVE_DELIVER_WARN] {e}")
-        return ""
+        except Exception as e:
+            log_step(f"[DRIVE_DELIVER_WORKER_WARN] {e}")
+    else:
+        log_step(f"[DRIVE_DELIVER_SKIP_WORKER] order_id={bool(order_id)} worker_url={bool(WORKER_DELIVER_URL)} secret={bool(AGENT_SECRET)}")
+    return drive_url
 
 
 def tg_send_text(text: str):
