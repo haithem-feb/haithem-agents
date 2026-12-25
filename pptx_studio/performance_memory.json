@@ -15,6 +15,14 @@
       "template": "creative_v6_5",
       "slides": 10,
       "qa_status": "جولة 1 — التقييم: 9/10 (مقبول ✅)"
+    },
+    {
+      "at": "2026-12-25T00:39:22Z",
+      "lang": "Arabic",
+      "style": "Crimson Noir Keynote",
+      "template": "creative_v6_5",
+      "slides": 10,
+      "qa_status": "تم التصحيح وإعادة البناء (جولة 2) ✅"
     }
   ]
 }

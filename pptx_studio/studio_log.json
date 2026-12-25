@@ -294,6 +294,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20261225_0018/presentation_20261225_0018.pptx",
       "video": "pptx_studio/run_20261225_0018/presentation_20261225_0018_tiktok.mp4"
+    },
+    {
+      "date": "2026-12-25",
+      "created_at": "2026-12-25T00:39:22Z",
+      "title": "تشريح ثلاثي الأبعاد لقلب الإنسان",
+      "language": "Arabic",
+      "theme": "Crimson Noir Keynote",
+      "template": "creative_v6_5",
+      "music": "track3.mp3",
+      "slides_count": 10,
+      "qa_status": "تم التصحيح وإعادة البناء (جولة 2) ✅",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "https://docs.google.com/presentation/d/1HiPYW6A-LWMb_0pxsvAY1v7KVTvbc6Si/edit?usp=drivesdk&ouid=101198029227829390894&rtpof=true&sd=true",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20261225_0032/presentation_20261225_0032.pptx",
+      "video": "pptx_studio/run_20261225_0032/presentation_20261225_0032_tiktok.mp4"
     }
   ],
   "orders": []
