@@ -1001,6 +1001,7 @@ def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path 
     if not labels or not values or len(labels) != len(values):
         return None
     try:
+        plt.rcParams["axes.unicode_minus"] = False
         chart_type = str(chart_data.get("type", "bar")).lower()
         bg_hex = "#%02x%02x%02x" % theme["bg"]
         acc_hex = "#%02x%02x%02x" % theme["accent"]
@@ -2156,15 +2157,18 @@ def invalidate_slide_media(work_dir: Path, slide_zero_idx: int):
                 pass
 
 
-def agent_final_qa_loop(plan: dict, work_dir: Path, out_pptx: Path, max_rounds: int = 3, time_budget_sec: int = 240) -> tuple[Path, str]:
+def agent_final_qa_loop(plan: dict, work_dir: Path, out_pptx: Path, max_rounds: int = 3, time_budget_sec: int = 180) -> tuple[Path, str]:
     qa_summary = "Approved on build"
     start_t = time.monotonic()
+    qa_deadline = start_t + time_budget_sec
     effective_rounds = 1 if plan.get("is_private_order") else max_rounds
     preferred_tpl = plan.get("used_template", "") if plan.get("used_template") != "creative_v6_5" else "creative"
+    last_score = None
+    stagnant_rounds = 0
 
     for r in range(1, effective_rounds + 1):
-        if time.monotonic() - start_t > time_budget_sec:
-            log_step("[QA_TIME_GUARD] Skipping further QA rounds to protect delivery.")
+        if time.monotonic() > qa_deadline:
+            log_step("[QA_TIME_GUARD] Reached QA deadline; protecting downstream video/delivery.")
             break
         auto_issues = inspect_pptx_programmatically(out_pptx, plan)
         compact_slides = [
@@ -2213,11 +2217,24 @@ Return ONLY valid JSON:
         if approved:
             break
 
+        if last_score == score and not auto_issues:
+            stagnant_rounds += 1
+        else:
+            stagnant_rounds = 0
+        last_score = score
+        if stagnant_rounds >= 1 and r >= 2:
+            log_step("[QA_STAGNANT_GUARD] Score did not improve with zero programmatic issues; stopping loop.")
+            break
+
         fix_indices = [i for i in (verdict.get("fix_slide_indices") or []) if isinstance(i, int) and 0 <= i < len(plan["slides"])][:4]
         if not fix_indices:
             if not auto_issues:
                 break
             fix_indices = [0]
+
+        if time.monotonic() > qa_deadline:
+            log_step("[QA_TIME_GUARD] Skipping fixer before deadline expiry.")
+            break
 
         to_fix = [{"index": i, "slide": plan["slides"][i]} for i in fix_indices]
         fixer_prompt = f"""You are the Senior Presentation Fixer. Fix ONLY these flagged slides:
@@ -2255,6 +2272,9 @@ Return ONLY valid JSON:
             if changed:
                 out_pptx = agent_pptx_designer(plan, work_dir, out_pptx, preferred_template=preferred_tpl)
                 qa_summary = f"تم التصحيح وإعادة البناء (جولة {r}) ✅"
+            else:
+                log_step("[QA_FIXER_NOOP] No slide changes returned; stopping QA loop.")
+                break
         except Exception as e:
             log_step(f"[QA_FIXER_ERR] {e}")
             break
