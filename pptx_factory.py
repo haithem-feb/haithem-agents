@@ -2304,6 +2304,68 @@ def get_slide_count(pptx_path: Path) -> int:
         return 4
 
 
+def _probe_video_duration_sec(mp4_path: Path) -> float:
+    if not shutil.which("ffprobe"):
+        return 0.0
+    try:
+        out = subprocess.check_output(
+            [
+                "ffprobe", "-v", "error", "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1", str(mp4_path),
+            ],
+            text=True,
+            timeout=15,
+        ).strip()
+        return float(out)
+    except Exception:
+        return 0.0
+
+
+def _has_real_slide_motion(mp4_path: Path, slides: int) -> bool:
+    duration = _probe_video_duration_sec(mp4_path)
+    min_expected = max(6.0, slides * 1.4)
+    if duration < min_expected:
+        log_step(f"[VIDEO_RECORD_WARN] Duration {duration:.1f}s < expected {min_expected:.1f}s for {slides} slides.")
+        return False
+
+    sample_dir = mp4_path.parent / "_motion_samples"
+    sample_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error", "-i", str(mp4_path),
+                "-vf", "fps=1,scale=160:90", str(sample_dir / "s_%03d.png"),
+            ],
+            check=True,
+            timeout=30,
+        )
+        frames = sorted(sample_dir.glob("s_*.png"))
+        if len(frames) < min(3, slides):
+            log_step(f"[VIDEO_RECORD_WARN] Only {len(frames)} distinct second-frames captured.")
+            return False
+
+        diffs = 0
+        prev_stat = None
+        for fp in frames:
+            im = Image.open(fp).convert("RGB")
+            stat = ImageStat.Stat(im).mean
+            if prev_stat is not None:
+                delta = sum(abs(a - b) for a, b in zip(stat, prev_stat)) / 3.0
+                if delta > 4.0:
+                    diffs += 1
+            prev_stat = stat
+        min_diffs = max(2, min(slides - 1, 4))
+        if diffs < min_diffs:
+            log_step(f"[VIDEO_RECORD_WARN] Low slide motion ({diffs} transitions < {min_diffs}); falling back.")
+            return False
+        return True
+    except Exception as e:
+        log_step(f"[VIDEO_RECORD_WARN] Motion check error: {e}")
+        return False
+    finally:
+        shutil.rmtree(sample_dir, ignore_errors=True)
+
+
 def _is_video_mostly_black(mp4_path: Path) -> bool:
     sample_png = mp4_path.with_suffix(".sample.png")
     try:
@@ -2392,11 +2454,15 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
         for _ in range(max(0, slides - 1)):
             time.sleep(seconds_per_slide)
             subprocess.run(["xdotool", "key", "--clearmodifiers", "Right"], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(0.15)
+            subprocess.run(["xdotool", "key", "--clearmodifiers", "space"], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         rec.wait(timeout=int(total_sec) + 35)
         if not raw_capture.exists() or raw_capture.stat().st_size < 10000:
             return False
         if _is_video_mostly_black(raw_capture):
             log_step("[VIDEO_RECORD_WARN] Recorded capture is mostly black; falling back.")
+            return False
+        if not _has_real_slide_motion(raw_capture, slides):
             return False
 
         vf = (
