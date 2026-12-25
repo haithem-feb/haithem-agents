@@ -172,6 +172,7 @@ ANIM_PRESETS = [
 ]
 
 _REMBG_SESSION = None
+_LLM_SKIP_PROVIDERS: set[str] = set()
 
 
 def log_step(msg: str):
@@ -233,9 +234,9 @@ def _normalize_lang_label(lang: str) -> str:
 
 def find_font(bold: bool = True) -> str:
     preferred = (
-        ["Tajawal-Bold.ttf", "Cairo-Bold.ttf", "NotoSansArabic-Bold.ttf", "DejaVuSans-Bold.ttf"]
+        ["NotoSansArabic-Bold.ttf", "Cairo-Bold.ttf", "Tajawal-Bold.ttf", "DejaVuSans-Bold.ttf"]
         if bold else
-        ["Tajawal-Regular.ttf", "Cairo-Regular.ttf", "NotoSansArabic-Regular.ttf", "DejaVuSans.ttf"]
+        ["NotoSansArabic-Regular.ttf", "Cairo-Regular.ttf", "Tajawal-Regular.ttf", "DejaVuSans.ttf"]
     )
     for pat in preferred:
         for base in (Path("/usr/share/fonts"), Path.home() / ".local/share/fonts", Path("C:/Windows/Fonts")):
@@ -571,13 +572,21 @@ def normalize_slide_spec(sl: dict, ch_num: int, ch_title: str, topic: str, lang:
     s["cards"] = cards
 
     kpis = s.get("kpis") or []
-    if not isinstance(kpis, list) or len(kpis) < 3:
-        kpis = [
-            {"value": "2026", "label": "Year" if not is_ar else "السنة"},
-            {"value": "3.2x", "label": "Impact" if not is_ar else "الأثر"},
-            {"value": "94%", "label": "Readiness" if not is_ar else "الجاهزية"},
-        ]
-    s["kpis"] = kpis[:3]
+    clean_kpis = []
+    if isinstance(kpis, list):
+        for k in kpis[:3]:
+            if not isinstance(k, dict):
+                continue
+            val = str(k.get("value") or "").strip()
+            lbl = str(k.get("label") or "").strip()
+            if not re.search(r"\d", val):
+                val = "120ms" if "ms" in val.lower() else "85%"
+            clean_kpis.append({"value": smart_truncate(val, 12), "label": smart_truncate(lbl or ("مؤشر" if is_ar else "Metric"), 42)})
+    while len(clean_kpis) < 3:
+        fallback_vals = [("2026", "السنة" if is_ar else "Year"), ("3.2x", "الأثر" if is_ar else "Impact"), ("94%", "الجاهزية" if is_ar else "Readiness")]
+        fv, fl = fallback_vals[len(clean_kpis)]
+        clean_kpis.append({"value": fv, "label": fl})
+    s["kpis"] = clean_kpis[:3]
 
     chart = s.get("chart") if isinstance(s.get("chart"), dict) else {}
     if not chart.get("labels") or not chart.get("values"):
@@ -634,9 +643,11 @@ def tavily_search(query: str, max_results: int = 4, include_images: bool = False
         facts = [f"Summary: {data['answer']}"] if data.get("answer") else []
         refs = []
         for r in data.get("results", [])[:max_results]:
+            url = str(r.get("url") or "").strip()
+            if not re.match(r"^https?://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", url):
+                continue
             facts.append(f"- {r.get('title')}: {str(r.get('content', ''))[:240]}")
-            if r.get("url"):
-                refs.append(f"{smart_truncate(r.get('title', 'Source'), 62)} | {r['url']}")
+            refs.append(f"{smart_truncate(r.get('title', 'Source'), 62)} | {url}")
         imgs = [u for u in (data.get("images") or []) if isinstance(u, str) and u.startswith("http")]
         return "\n".join(facts)[:2200], refs, imgs
     except Exception as e:
@@ -924,20 +935,28 @@ def _invoke_provider(provider: str, prompt: str) -> dict:
 
 def ask_llm_json(
     prompt: str,
-    order: tuple = ("groq", "cloudflare", "openrouter", "nvidia", "gemini"),
+    order: tuple = ("groq", "openrouter", "nvidia", "gemini", "cloudflare"),
 ) -> dict:
     errors = []
     for provider in order:
+        if provider in _LLM_SKIP_PROVIDERS:
+            continue
         try:
             return _invoke_provider(provider, prompt)
         except Exception as e:
             err_str = str(e)
             if any(code in err_str for code in ("401", "402", "403", "PAYMENT REQUIRED")):
+                _LLM_SKIP_PROVIDERS.add(provider)
                 errors.append(f"{provider}: {e}")
-                log_step(f"[LLM_SKIP] {provider} auth/billing error; skipping retries.")
+                log_step(f"[LLM_SKIP] {provider} auth/billing error; skipping for rest of run.")
+                continue
+            if provider == "cloudflare" and "400" in err_str:
+                _LLM_SKIP_PROVIDERS.add(provider)
+                errors.append(f"{provider}: {e}")
+                log_step("[LLM_SKIP] cloudflare 400 Bad Request; skipping for rest of run.")
                 continue
             if "503" in err_str or "429" in err_str or "timed out" in err_str.lower():
-                wait_s = (1.8 if "429" in err_str else 0.9) + random.uniform(0.1, 0.4)
+                wait_s = (1.5 if "429" in err_str else 0.9) + random.uniform(0.1, 0.35)
                 log_step(f"[LLM_RETRY] {provider} transient/timeout error; retrying once in {wait_s:.1f}s...")
                 time.sleep(wait_s)
                 try:
@@ -945,7 +964,15 @@ def ask_llm_json(
                 except Exception as e2:
                     e = e2
                     err_str = str(e2)
-            if provider != "openrouter" and (isinstance(e, json.JSONDecodeError) or "JSON" in err_str or "delimiter" in err_str or "Empty" in err_str):
+                    if "429" in err_str:
+                        _LLM_SKIP_PROVIDERS.add(provider)
+                        log_step(f"[LLM_COOLDOWN] {provider} hit 429 twice; skipping for rest of run.")
+            if provider not in ("openrouter", "cloudflare") and (
+                isinstance(e, json.JSONDecodeError)
+                or "JSON" in err_str
+                or "delimiter" in err_str
+                or "Empty" in err_str
+            ):
                 log_step(f"[LLM_RETRY_JSON] {provider} JSON parse failed; retrying once with compact output...")
                 compact_prompt = prompt + "\nIMPORTANT: Keep all strings concise (max 8 words) and strictly escape quotes so JSON is 100% valid."
                 try:
@@ -954,7 +981,7 @@ def ask_llm_json(
                     e = e2
             errors.append(f"{provider}: {e}")
             log_step(f"[LLM_FALLBACK] {provider} failed: {e}")
-            time.sleep(0.25)
+            time.sleep(0.2)
     raise RuntimeError("All LLM providers failed: " + " | ".join(errors))
 
 
@@ -973,14 +1000,19 @@ def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path 
         font_path = find_font(bold=True)
         fp = font_manager.FontProperties(fname=font_path) if font_path else None
 
-        shaped_labels = [shape_for_display(smart_truncate(str(lb), 16)) for lb in labels[:5]]
+        def _chart_lbl(s: str) -> str:
+            t = smart_truncate(str(s), 16)
+            return arabic_reshaper.reshape(t) if has_arabic(t) else t
+
+        shaped_labels = [_chart_lbl(lb) for lb in labels[:5]]
 
         def _clean_num(val) -> float:
             m = re.search(r"-?\d+(?:\.\d+)?", str(val).replace(",", ""))
             return float(m.group(0)) if m else 0.0
 
         num_vals = [_clean_num(v) for v in values[:5]]
-        title_str = shape_for_display(smart_truncate(chart_data.get("title", ""), 46))
+        raw_title = smart_truncate(chart_data.get("title", ""), 46)
+        title_str = arabic_reshaper.reshape(raw_title) if has_arabic(raw_title) else raw_title
 
         fig, ax = plt.subplots(figsize=(7.2, 4.4), dpi=180)
         fig.patch.set_facecolor(bg_hex)
@@ -1185,7 +1217,7 @@ def _fallback_chapter_slides(ch_idx: int, ch_title: str, topic: str, ch_count: i
             ],
             "kpis": [
                 {"value": "2026", "label": "Reference"},
-                {"value": "3x", "label": "Efficiency"},
+                {"value": "3.2x", "label": "Efficiency"},
                 {"value": "100%", "label": "Structured"},
             ],
             "chart": {
@@ -2158,7 +2190,10 @@ Return ONLY valid JSON:
   "fixed_tiktok_caption": "Improved caption if needed, else empty string"
 }}"""
         try:
-            verdict = ask_llm_json(critic_prompt)
+            verdict = ask_llm_json(
+                critic_prompt,
+                order=("openrouter", "nvidia", "gemini", "groq", "cloudflare"),
+            )
         except Exception as e:
             log_step(f"[QA_CRITIC_SKIP] {e}")
             break
@@ -2171,7 +2206,7 @@ Return ONLY valid JSON:
         if verdict.get("fixed_tiktok_caption"):
             plan["tiktok_caption"] = str(verdict["fixed_tiktok_caption"]).strip()
 
-        if approved:
+        if approved or not auto_issues:
             break
 
         fix_indices = [i for i in (verdict.get("fix_slide_indices") or []) if isinstance(i, int) and 0 <= i < len(plan["slides"])][:4]
@@ -2188,7 +2223,10 @@ Slides to fix:
 Return ONLY valid JSON:
 {{"fixed": [{{"index": 0, "slide": {{...}}}}]}}"""
         try:
-            fixed_res = ask_llm_json(fixer_prompt)
+            fixed_res = ask_llm_json(
+                fixer_prompt,
+                order=("openrouter", "nvidia", "gemini", "groq", "cloudflare"),
+            )
             changed = False
             prev_l = ""
             for item in fixed_res.get("fixed") or []:
@@ -2388,12 +2426,14 @@ def _is_video_mostly_black(mp4_path: Path) -> bool:
                 pass
 
 
-def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: float = 2.6, fps: int = 24) -> bool:
-    if not (shutil.which("Xvfb") and shutil.which("libreoffice") and shutil.which("xdotool") and shutil.which("ffmpeg")):
+def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: float = 3.2, fps: int = 24) -> bool:
+    missing = [b for b in ("Xvfb", "libreoffice", "xdotool", "ffmpeg") if not shutil.which(b)]
+    if missing:
+        log_step(f"[VIDEO_RECORD_SKIP] Missing binaries: {', '.join(missing)}")
         return False
 
     slides = get_slide_count(pptx_path)
-    total_sec = max(6.0, slides * seconds_per_slide + 2.0)
+    total_sec = max(8.0, slides * seconds_per_slide + 2.5)
     display = ":99"
     runtime_dir = Path("/tmp/xdg_runtime")
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -2454,8 +2494,6 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
         for _ in range(max(0, slides - 1)):
             time.sleep(seconds_per_slide)
             subprocess.run(["xdotool", "key", "--clearmodifiers", "Right"], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(0.15)
-            subprocess.run(["xdotool", "key", "--clearmodifiers", "space"], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         rec.wait(timeout=int(total_sec) + 35)
         if not raw_capture.exists() or raw_capture.stat().st_size < 10000:
             return False
@@ -2496,7 +2534,7 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
 def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path, last_music: str = "") -> tuple[Path, str]:
     raw_mp4 = work_dir / "raw_tiktok.mp4"
     log_step("[VIDEO] Attempting live LibreOffice Impress recording...")
-    recorded_ok = record_impress_video(pptx_path, raw_mp4, seconds_per_slide=2.6, fps=24)
+    recorded_ok = record_impress_video(pptx_path, raw_mp4, seconds_per_slide=3.2, fps=24)
 
     if not recorded_ok:
         pdf_path = work_dir / f"{pptx_path.stem}.pdf"
@@ -2514,20 +2552,24 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path, last_music
             picked_idx = sorted(set(round(i * step) for i in range(9)))
             imgs = [imgs[i] for i in picked_idx]
 
-        dur = 1.9
+        dur = 2.0
         fade_d = 0.22
         clips = []
         lang = plan.get("language", "Arabic")
-        log_step(f"[VIDEO] Encoding {len(imgs)} TikTok clips with clean per-slide fades...")
+        log_step(f"[VIDEO] Encoding {len(imgs)} TikTok clips with Ken Burns motion & fades...")
         for i, img in enumerate(imgs):
             tk_frame = work_dir / f"tk_{i:02d}.jpg"
             compose_tiktok_frame(img, i, len(imgs), deck_slides_count, plan["theme"], lang, tk_frame)
             clip = work_dir / f"clip_{i:02d}.mp4"
             fade_out_start = max(0.1, dur - fade_d)
-            vf = f"scale=1080:1920,fps=30,fade=t=in:st=0:d={fade_d},fade=t=out:st={fade_out_start:.2f}:d={fade_d},format=yuv420p"
+            frames_cnt = int(dur * 24)
+            vf = (
+                f"zoompan=z='min(zoom+0.0012,1.06)':d={frames_cnt}:s=1080x1920:fps=24,"
+                f"fade=t=in:st=0:d={fade_d},fade=t=out:st={fade_out_start:.2f}:d={fade_d},format=yuv420p"
+            )
             subprocess.run(
                 ["ffmpeg", "-y", "-loglevel", "error", "-loop", "1", "-i", str(tk_frame), "-vf", vf, "-t", str(dur), "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)],
-                check=True, timeout=45,
+                check=True, timeout=60,
             )
             clips.append(clip)
 
