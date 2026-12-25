@@ -201,7 +201,11 @@ def has_arabic(text: str) -> bool:
 def shape_for_display(text: str) -> str:
     s = str(text)
     if has_arabic(s):
-        return get_display(arabic_reshaper.reshape(s))
+        try:
+            reshaped = arabic_reshaper.reshape(s)
+            return get_display(reshaped)
+        except Exception:
+            return s
     return s
 
 
@@ -986,6 +990,11 @@ def ask_llm_json(
 
 
 # ================= محرك الرسوم البيانية =================
+def _shape_chart_text(s: str, max_len: int) -> str:
+    t = smart_truncate(str(s), max_len)
+    return shape_for_display(t) if has_arabic(t) else t
+
+
 def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path | None:
     labels = chart_data.get("labels") or []
     values = chart_data.get("values") or []
@@ -1000,19 +1009,14 @@ def generate_chart_image(chart_data: dict, theme: dict, out_path: Path) -> Path 
         font_path = find_font(bold=True)
         fp = font_manager.FontProperties(fname=font_path) if font_path else None
 
-        def _chart_lbl(s: str) -> str:
-            t = smart_truncate(str(s), 16)
-            return arabic_reshaper.reshape(t) if has_arabic(t) else t
-
-        shaped_labels = [_chart_lbl(lb) for lb in labels[:5]]
+        shaped_labels = [_shape_chart_text(lb, 16) for lb in labels[:5]]
 
         def _clean_num(val) -> float:
             m = re.search(r"-?\d+(?:\.\d+)?", str(val).replace(",", ""))
             return float(m.group(0)) if m else 0.0
 
         num_vals = [_clean_num(v) for v in values[:5]]
-        raw_title = smart_truncate(chart_data.get("title", ""), 46)
-        title_str = arabic_reshaper.reshape(raw_title) if has_arabic(raw_title) else raw_title
+        title_str = _shape_chart_text(chart_data.get("title", ""), 46)
 
         fig, ax = plt.subplots(figsize=(7.2, 4.4), dpi=180)
         fig.patch.set_facecolor(bg_hex)
@@ -2152,7 +2156,7 @@ def invalidate_slide_media(work_dir: Path, slide_zero_idx: int):
                 pass
 
 
-def agent_final_qa_loop(plan: dict, work_dir: Path, out_pptx: Path, max_rounds: int = 2, time_budget_sec: int = 150) -> tuple[Path, str]:
+def agent_final_qa_loop(plan: dict, work_dir: Path, out_pptx: Path, max_rounds: int = 3, time_budget_sec: int = 240) -> tuple[Path, str]:
     qa_summary = "Approved on build"
     start_t = time.monotonic()
     effective_rounds = 1 if plan.get("is_private_order") else max_rounds
@@ -2199,19 +2203,21 @@ Return ONLY valid JSON:
             break
 
         score = int(verdict.get("score", 8))
-        approved = (bool(verdict.get("approved", False)) or score >= 8) and not auto_issues
+        approved = bool(verdict.get("approved", False)) and (score >= 8) and (not auto_issues)
         qa_summary = f"جولة {r} — التقييم: {score}/10 ({'مقبول ✅' if approved else 'تعديل 🔄'})"
         log_step(f"[QA_LOOP] Round {r}: approved={approved}, score={score}, auto_issues={auto_issues}")
 
         if verdict.get("fixed_tiktok_caption"):
             plan["tiktok_caption"] = str(verdict["fixed_tiktok_caption"]).strip()
 
-        if approved or not auto_issues:
+        if approved:
             break
 
         fix_indices = [i for i in (verdict.get("fix_slide_indices") or []) if isinstance(i, int) and 0 <= i < len(plan["slides"])][:4]
         if not fix_indices:
-            break
+            if not auto_issues:
+                break
+            fix_indices = [0]
 
         to_fix = [{"index": i, "slide": plan["slides"][i]} for i in fix_indices]
         fixer_prompt = f"""You are the Senior Presentation Fixer. Fix ONLY these flagged slides:
@@ -2361,7 +2367,7 @@ def _probe_video_duration_sec(mp4_path: Path) -> float:
 
 def _has_real_slide_motion(mp4_path: Path, slides: int) -> bool:
     duration = _probe_video_duration_sec(mp4_path)
-    min_expected = max(6.0, slides * 1.4)
+    min_expected = max(8.0, slides * 1.8)
     if duration < min_expected:
         log_step(f"[VIDEO_RECORD_WARN] Duration {duration:.1f}s < expected {min_expected:.1f}s for {slides} slides.")
         return False
@@ -2426,14 +2432,14 @@ def _is_video_mostly_black(mp4_path: Path) -> bool:
                 pass
 
 
-def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: float = 3.2, fps: int = 24) -> bool:
+def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: float = 4.5, fps: int = 24) -> bool:
     missing = [b for b in ("Xvfb", "libreoffice", "xdotool", "ffmpeg") if not shutil.which(b)]
     if missing:
         log_step(f"[VIDEO_RECORD_SKIP] Missing binaries: {', '.join(missing)}")
         return False
 
     slides = get_slide_count(pptx_path)
-    total_sec = max(8.0, slides * seconds_per_slide + 2.5)
+    total_sec = max(10.0, slides * seconds_per_slide + 3.0)
     display = ":99"
     runtime_dir = Path("/tmp/xdg_runtime")
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -2458,7 +2464,7 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
     raw_capture = out_mp4.with_suffix(".capture.mp4")
     xvfb = wm = lo = rec = None
     try:
-        xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1280x720x24", "-ac"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        xvfb = subprocess.Popen(["Xvfb", display, "-screen", "0", "1920x1080x24", "-ac"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1.2)
         if shutil.which("openbox"):
             wm = subprocess.Popen(["openbox"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -2472,7 +2478,7 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
             ],
             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        time.sleep(6.0)
+        time.sleep(6.5)
 
         subprocess.run(
             ["xdotool", "search", "--name", "Welcome", "windowclose"],
@@ -2483,7 +2489,7 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
         rec = subprocess.Popen(
             [
                 "ffmpeg", "-y", "-loglevel", "error",
-                "-video_size", "1280x720", "-framerate", str(fps),
+                "-video_size", "1920x1080", "-framerate", str(fps),
                 "-f", "x11grab", "-i", f"{display}.0",
                 "-t", f"{total_sec:.2f}",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast",
@@ -2494,7 +2500,7 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
         for _ in range(max(0, slides - 1)):
             time.sleep(seconds_per_slide)
             subprocess.run(["xdotool", "key", "--clearmodifiers", "Right"], env=env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        rec.wait(timeout=int(total_sec) + 35)
+        rec.wait(timeout=int(total_sec) + 45)
         if not raw_capture.exists() or raw_capture.stat().st_size < 10000:
             return False
         if _is_video_mostly_black(raw_capture):
@@ -2510,7 +2516,7 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
         )
         subprocess.run(
             ["ffmpeg", "-y", "-loglevel", "error", "-i", str(raw_capture), "-vf", vf, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4)],
-            check=True, timeout=90,
+            check=True, timeout=110,
         )
         return out_mp4.exists() and out_mp4.stat().st_size > 10000
     except Exception as e:
@@ -2534,14 +2540,14 @@ def record_impress_video(pptx_path: Path, out_mp4: Path, seconds_per_slide: floa
 def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path, last_music: str = "") -> tuple[Path, str]:
     raw_mp4 = work_dir / "raw_tiktok.mp4"
     log_step("[VIDEO] Attempting live LibreOffice Impress recording...")
-    recorded_ok = record_impress_video(pptx_path, raw_mp4, seconds_per_slide=3.2, fps=24)
+    recorded_ok = record_impress_video(pptx_path, raw_mp4, seconds_per_slide=4.5, fps=24)
 
     if not recorded_ok:
         pdf_path = work_dir / f"{pptx_path.stem}.pdf"
         log_step("[VIDEO] Fallback: Converting PPTX to PDF via LibreOffice...")
         subprocess.run(["libreoffice", "--headless", "--convert-to", "pdf", "--outdir", str(work_dir), str(pptx_path)], check=True, timeout=90)
         log_step("[VIDEO] Rendering PDF slides to PNG...")
-        subprocess.run(["pdftoppm", "-png", "-r", "160", str(pdf_path), str(work_dir / "slide")], check=True, timeout=60)
+        subprocess.run(["pdftoppm", "-png", "-r", "180", str(pdf_path), str(work_dir / "slide")], check=True, timeout=75)
         imgs = sorted(work_dir.glob("slide-*.png"))
         if not imgs:
             raise RuntimeError("No slide images generated.")
@@ -2552,19 +2558,18 @@ def agent_video_producer(pptx_path: Path, plan: dict, work_dir: Path, last_music
             picked_idx = sorted(set(round(i * step) for i in range(9)))
             imgs = [imgs[i] for i in picked_idx]
 
-        dur = 2.0
-        fade_d = 0.22
+        dur = 2.4
+        fade_d = 0.35
         clips = []
         lang = plan.get("language", "Arabic")
-        log_step(f"[VIDEO] Encoding {len(imgs)} TikTok clips with Ken Burns motion & fades...")
+        log_step(f"[VIDEO] Encoding {len(imgs)} TikTok clips with smooth crossfade...")
         for i, img in enumerate(imgs):
             tk_frame = work_dir / f"tk_{i:02d}.jpg"
             compose_tiktok_frame(img, i, len(imgs), deck_slides_count, plan["theme"], lang, tk_frame)
             clip = work_dir / f"clip_{i:02d}.mp4"
             fade_out_start = max(0.1, dur - fade_d)
-            frames_cnt = int(dur * 24)
             vf = (
-                f"zoompan=z='min(zoom+0.0012,1.06)':d={frames_cnt}:s=1080x1920:fps=24,"
+                f"scale=1080:1920,fps=24,"
                 f"fade=t=in:st=0:d={fade_d},fade=t=out:st={fade_out_start:.2f}:d={fade_d},format=yuv420p"
             )
             subprocess.run(
@@ -2843,7 +2848,7 @@ def main():
     pptx_path = agent_pptx_designer(plan, work_dir, work_dir / f"presentation_{stamp}.pptx", preferred_template=args.template.strip())
 
     log_step("[4/6] Final QA Critic Loop...")
-    pptx_path, qa_status = agent_final_qa_loop(plan, work_dir, pptx_path, max_rounds=2)
+    pptx_path, qa_status = agent_final_qa_loop(plan, work_dir, pptx_path, max_rounds=3)
     log_step(f"[4/6] QA Result: {qa_status}")
 
     actual_slides = get_slide_count(pptx_path)
