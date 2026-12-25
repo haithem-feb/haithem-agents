@@ -310,6 +310,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20261225_0032/presentation_20261225_0032.pptx",
       "video": "pptx_studio/run_20261225_0032/presentation_20261225_0032_tiktok.mp4"
+    },
+    {
+      "date": "2026-12-25",
+      "created_at": "2026-12-25T01:17:45Z",
+      "title": "Anatomie 3D de la Pile Li-Ion",
+      "language": "French",
+      "theme": "Apple Dark Cyan",
+      "template": "creative_v6_5",
+      "music": "track1.mp3",
+      "slides_count": 10,
+      "qa_status": "تم التصحيح وإعادة البناء (جولة 1) ✅",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "https://docs.google.com/presentation/d/1Pzxfn7sRuuuYUmJSmr8mVqRi0uCcViXt/edit?usp=drivesdk&ouid=101198029227829390894&rtpof=true&sd=true",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20261225_0110/presentation_20261225_0110.pptx",
+      "video": "pptx_studio/run_20261225_0110/presentation_20261225_0110_tiktok.mp4"
     }
   ],
   "orders": []
