@@ -47,6 +47,14 @@
       "template": "creative_v6_5",
       "slides": 10,
       "qa_status": "تم التصحيح وإعادة البناء (جولة 1) ✅"
+    },
+    {
+      "at": "2026-12-26T15:50:55Z",
+      "lang": "Arabic",
+      "style": "Crimson Noir Keynote",
+      "template": "creative_v6_5",
+      "slides": 10,
+      "qa_status": "جولة 2 — التقييم: 7/10 (تعديل 🔄)"
     }
   ]
 }
