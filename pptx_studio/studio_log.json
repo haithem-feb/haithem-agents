@@ -342,6 +342,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20261226_1543/presentation_20261226_1543.pptx",
       "video": "pptx_studio/run_20261226_1543/presentation_20261226_1543_tiktok.mp4"
+    },
+    {
+      "date": "2026-12-27",
+      "created_at": "2026-12-27T16:17:14Z",
+      "title": "Anatomie 3D du Cœur Humain",
+      "language": "French",
+      "theme": "Swiss Editorial Light",
+      "template": "creative_v6_5",
+      "music": "track3.mp3",
+      "slides_count": 10,
+      "qa_status": "جولة 2 — التقييم: 4/10 (تعديل 🔄)",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "https://docs.google.com/presentation/d/1orGj77axCaLSzY079aDYo0XUqfhE4jde/edit?usp=drivesdk&ouid=101198029227829390894&rtpof=true&sd=true",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20261227_1613/presentation_20261227_1613.pptx",
+      "video": "pptx_studio/run_20261227_1613/presentation_20261227_1613_tiktok.mp4"
     }
   ],
   "orders": [
