@@ -390,6 +390,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20261229_1717/presentation_20261229_1717.pptx",
       "video": "pptx_studio/run_20261229_1717/presentation_20261229_1717_tiktok.mp4"
+    },
+    {
+      "date": "2026-12-31",
+      "created_at": "2026-12-31T17:20:00Z",
+      "title": "Anatomie 3D d'une Pile à Lithium",
+      "language": "French",
+      "theme": "Apple Dark Cyan",
+      "template": "creative_v6_5",
+      "music": "track3.mp3",
+      "slides_count": 10,
+      "qa_status": "جولة 2 — التقييم: 9/10 (مقبول ✅)",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "https://docs.google.com/presentation/d/1ddK9rlKgqjZcrm0cjC0z02PnD3OF6qgr/edit?usp=drivesdk&ouid=101198029227829390894&rtpof=true&sd=true",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20261231_1715/presentation_20261231_1715.pptx",
+      "video": "pptx_studio/run_20261231_1715/presentation_20261231_1715_tiktok.mp4"
     }
   ],
   "orders": [
