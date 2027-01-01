@@ -406,6 +406,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20261231_1715/presentation_20261231_1715.pptx",
       "video": "pptx_studio/run_20261231_1715/presentation_20261231_1715_tiktok.mp4"
+    },
+    {
+      "date": "2027-01-01",
+      "created_at": "2027-01-01T17:31:59Z",
+      "title": "تشريح ثلاثي الأبعاد لخلية شمسية",
+      "language": "Arabic",
+      "theme": "Carbon Amber Luxury",
+      "template": "creative_v6_5",
+      "music": "track2.mp3",
+      "slides_count": 10,
+      "qa_status": "جولة 2 — التقييم: 9/10 (مقبول ✅)",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "https://docs.google.com/presentation/d/1L0p_31roMmTDa1AwtAO_kN0D7MwLoqI2/edit?usp=drivesdk&ouid=101198029227829390894&rtpof=true&sd=true",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20270101_1727/presentation_20270101_1727.pptx",
+      "video": "pptx_studio/run_20270101_1727/presentation_20270101_1727_tiktok.mp4"
     }
   ],
   "orders": [
