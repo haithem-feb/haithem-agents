@@ -422,6 +422,22 @@
       "order_id": "",
       "pptx": "pptx_studio/run_20270101_1727/presentation_20270101_1727.pptx",
       "video": "pptx_studio/run_20270101_1727/presentation_20270101_1727_tiktok.mp4"
+    },
+    {
+      "date": "2027-01-02",
+      "created_at": "2027-01-02T16:23:13Z",
+      "title": "تشريح محرك توربيني جت ثلاثي الأبعاد",
+      "language": "Arabic",
+      "theme": "Apple Dark Cyan",
+      "template": "creative_v6_5",
+      "music": "track1.mp3",
+      "slides_count": 10,
+      "qa_status": "جولة 2 — التقييم: 9/10 (مقبول ✅)",
+      "tiktok_status": "تم الإرسال إلى TikTok (direct) — الحالة: publishing ✅",
+      "drive_url": "https://docs.google.com/presentation/d/1eJ0JBhkcO7_TytFYpWap3nbAG3l7Yd4l/edit?usp=drivesdk&ouid=101198029227829390894&rtpof=true&sd=true",
+      "order_id": "",
+      "pptx": "pptx_studio/run_20270102_1618/presentation_20270102_1618.pptx",
+      "video": "pptx_studio/run_20270102_1618/presentation_20270102_1618_tiktok.mp4"
     }
   ],
   "orders": [
